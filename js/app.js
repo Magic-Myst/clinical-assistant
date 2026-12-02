@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=2.6";
-import { createClient, parseJSONLoose } from "./ai.js?v=2.6";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.6";
-import * as P from "./prompts.js?v=2.6";
-import { deidentify } from "./deid.js?v=2.6";
-import { translateQuery, looksSpanish } from "./dict.js?v=2.6";
-import { citationGate, renderMarkdown } from "./markdown.js?v=2.6";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=2.6";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.6";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.6";
-import { shrinkImage } from "./images.js?v=2.6";
-export const APP_VERSION = "2.6";
+import { loadSettings, saveSettings } from "./config.js?v=2.7";
+import { createClient, parseJSONLoose } from "./ai.js?v=2.7";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.7";
+import * as P from "./prompts.js?v=2.7";
+import { deidentify } from "./deid.js?v=2.7";
+import { translateQuery, looksSpanish } from "./dict.js?v=2.7";
+import { citationGate, renderMarkdown } from "./markdown.js?v=2.7";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=2.7";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.7";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.7";
+import { shrinkImage } from "./images.js?v=2.7";
+export const APP_VERSION = "2.7";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -737,6 +737,7 @@ async function deepResearch(di, calcs, note, onWait) {
     if (all.some(x => x.tiempo_sensible && x.tratable && x.overlap >= 60)) { stop = "escalamiento: candidato tratable y urgente"; break; }
     nextQueries = (j.nuevas_busquedas || []).slice(0, 2).map(b => ({ label: `Residuo: ${b.consulta}`, term: `(${tq(b.consulta)}) ${HUM}`, retmax: 5, terms: [] }));
   }
+  for (const [key, k] of cands) if (k.overlap < 25 && !(k.tratable && k.tiempo_sensible)) cands.delete(key); // explica casi nada: ruido de la búsqueda por fenotipos
   const table = [...cands.entries()].map(([key, k]) => ({ ...k, evidencia: [...(byCand.get(key) || []), ...ev.articles.filter(a => (k.pmids || []).map(String).includes(a.pmid))].filter((a, i, arr) => arr.findIndex(b => b.pmid === a.pmid) === i).slice(0, 3) }))
     .sort((a, b) => ((a.tratable && a.tiempo_sensible) ? 0 : a.tratable ? 1 : 2) - ((b.tratable && b.tiempo_sensible) ? 0 : b.tratable ? 1 : 2) || b.overlap - a.overlap).slice(0, 8);
   const tableText = table.map((k, i) => `${i + 1}. ${k.entidad} (${k.nivel || "?"}): explica ${k.overlap}% de los hallazgos; no explica: ${(k.no_explica || []).join(", ") || "—"}; prueba: ${k.prueba}; ${k.tratable ? "tratable" : "no tratable"}${k.tiempo_sensible ? ", urgente" : ""}${k.evidencia.length ? "; " + k.evidencia.map(a => `[PMID:${a.pmid}]`).join(" ") : ""}`).join("\n");
@@ -1078,7 +1079,7 @@ $("aj-probar").onclick = async () => {
   const have = new Set(Object.values(t).flat().map(x => String(x).split(" ")[0]));
   const conn = Object.keys(SRC).filter(k => have.has(k)).map(k => SRC[k]), miss = Object.keys(SRC).filter(k => !have.has(k)).map(k => SRC[k]);
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de GitHub Models: ${esc(h.github_models || "no informado")}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.14", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
+    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de GitHub Models: ${esc(h.github_models || "no informado")}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.15", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
 };
 $("aj-copiar").onclick = async () => {

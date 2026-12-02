@@ -175,7 +175,7 @@ await t("Gemini y Mistral entran como revisores con sus claves", async () => {
   const urls = []; globalThis.fetch = async u => { urls.push(u); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
   const e2 = { ...env, GEMINI_API_KEY: "G", MISTRAL_API_KEY: "M" };
   for (const task of ["council_b", "council_d"]) await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "u" }] }) }), e2);
-  assert.match(urls[0], /generativelanguage/); assert.match(urls[1], /mistral/);
+  const chats = urls.filter(u => /chat\/completions/.test(u)); assert.match(chats[0], /generativelanguage/); assert.match(chats[1], /mistral/);
   const h = await (await worker.fetch(req("/api/health"), e2)).json(); assert.ok(h.tasks.council_e.length && h.tasks.council_b[0].startsWith("gemini"));
 });
 await t("IA de Cloudflare: respaldo sin clave cuando lo demás se satura", async () => {
@@ -355,7 +355,7 @@ await t("Worker: GPT de GitHub Models solo recibe consultas cortas", async () =>
   await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x".repeat(20000) }] }) }), e2);
   assert.match(urls.at(-1), /models\.github\.ai/);
   const r = await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x".repeat(30000) }] }) }), e2);
-  assert.equal(r.status, 503); // no hay otro proveedor para esa tarea: no se gasta un intento que no cabe
+  assert.match(urls.at(-1), /groq/); // el texto largo no se manda a GitHub: va directo a GPT-OSS 20B en Groq
 });
 await t("Worker: informa qué proveedores fallaron antes", async () => {
   globalThis.fetch = async u => String(u).includes("groq") ? new Response(JSON.stringify({ error: { message: "Request too large" } }), { status: 413 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
@@ -443,6 +443,12 @@ await t("Worker: explica un 200 vacío o no JSON y rescata el JSON del razonamie
 await t("Consejo: las alarmas a vigilar (## 7) no son 'dato inventado'", () => {
   const an = "## 1. Resumen\nx\n## 7. Curso esperado y alarmas\nRetrocesos: ictericia franca, fiebre";
   assert.equal(isPatientClaim({ tipo: "dato_inventado", cita: "ictericia franca" }, an), false);
+});
+
+await t("Worker: Gemini saturado (503) se reintenta una vez antes de pasar al siguiente", async () => {
+  let n = 0; globalThis.fetch = async u => { if (!/chat\/completions/.test(String(u))) return new Response("{}", { status: 500 }); n++; return n === 1 ? new Response("{}", { status: 503 }) : new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G" })).json();
+  assert.equal(j.model || "gemini-flash-latest", "gemini-flash-latest"); assert.equal(n, 2);
 });
 
 console.log("Sintaxis");
