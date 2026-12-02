@@ -38,13 +38,13 @@ const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: tr
 const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_PROVIDERS = {
   main: [groq("openai/gpt-oss-120b", { reasoning_effort: "low" }), gem("gemini-flash-latest"), mis("mistral-medium-latest"), gem("gemini-flash-lite-latest"),
-    orf("deepseek|qwen3|gpt-oss|glm|kimi"), or("openrouter/free"), cf(CF_LLAMA)],
+    orf("deepseek|qwen3|gpt-oss|glm|kimi"), orf("any#0"), or("openrouter/free"), cf(CF_LLAMA)],
   // Consejo: cada revisor es de una familia distinta y tiene respaldos.
   verify: [groq("qwen/qwen3.8-27b"), orf("qwen"), or("openrouter/free")],                                     // Qwen (Alibaba)
   council_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), gem("gemma-3-27b-it"), orf("gemma|gemini")], // Google
   council_c: [groq("llama-3.3-70b-versatile"), orf("llama"), cf(CF_LLAMA)],                                    // Meta
-  council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), orf("mistral")],                        // Mistral
-  council_e: [orf("deepseek"), orf("glm|z-ai"), orf("kimi|moonshot|minimax"), or("openrouter/free")],          // DeepSeek / GLM
+  council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), orf("mistral"), orf("any#0")],          // Mistral, o cualquier otra familia
+  council_e: [orf("deepseek"), orf("glm|z-ai"), orf("kimi|moonshot|minimax"), orf("any#1"), or("openrouter/free")], // DeepSeek / GLM, o cualquier otra
   council_f: [ghm("openai/gpt-4.1"), ghm("openai/gpt-4o"), ghm("openai/gpt-4.1-mini")],                          // GPT (OpenAI)
   vision_a: [groq("qwen/qwen3.8-27b"), mis("mistral-medium-latest"), groq("meta-models/muse-spark-open")],
   vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), ghm("openai/gpt-4.1"), or("openrouter/free")],
@@ -73,13 +73,18 @@ async function freeModels(env = {}) {
   }
   return FREE.ids;
 }
+// Familias que ya tienen revisor propio (Groq, Gemini, GitHub): un "free:any" las evita para que el consejo siga siendo diverso.
+const TAKEN = /qwen|gemini|gemma|llama|gpt|openai/i;
 async function resolveFree(list, env) {
   if (!list.some(p => p.model.startsWith("free:"))) return list;
   const ids = await freeModels(env), used = new Set(), out = [];
   for (const p of list) {
     if (!p.model.startsWith("free:")) { out.push(p); continue; }
-    const re = new RegExp(p.model.slice(5), "i");
-    const id = ids.find(x => re.test(x) && !used.has(x));
+    const pat = p.model.slice(5);
+    let id;
+    const any = pat.match(/^any#(\d+)$/);
+    if (any) id = ids.filter(x => !TAKEN.test(x) && !used.has(x))[+any[1]] || ids.filter(x => !used.has(x))[+any[1]];
+    else { const re = new RegExp(pat, "i"); id = ids.find(x => re.test(x) && !used.has(x)); }
     if (id) { used.add(id); out.push({ ...p, model: id }); }
   }
   return out;
@@ -243,7 +248,7 @@ export default {
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
-      return json({ ok: true, version: "1.10", openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.11", openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

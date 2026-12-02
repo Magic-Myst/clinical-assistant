@@ -384,6 +384,15 @@ await t("GRADE: revisión sistemática sin ensayos aleatorizados parte de baja",
   assert.equal(gradeAssess({ level: "ma", title: "Systematic review", abstract: "Twenty-one RCTs were included" }).start, 4);
 });
 
+await t("Worker: sin modelo gratuito de la familia, el revisor toma otra familia distinta", async () => {
+  _resetFreeCache();
+  globalThis.fetch = async u => String(u).includes("/api/v1/models") ? new Response(JSON.stringify({ data: [
+    { id: "qwen/qwen-x:free", pricing: { prompt: "0", completion: "0" } }, { id: "nvidia/nemotron-y:free", pricing: { prompt: "0", completion: "0" } },
+    { id: "cohere/command-z:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 }) : new Response("{}", { status: 500 });
+  const h = await (await worker.fetch(req("/api/health"), env)).json();
+  assert.match(h.tasks.council_d[0], /nemotron-y:free/); assert.match(h.tasks.council_e[0], /command-z:free/); assert.equal(h.openrouter_free_ids.length, 3);
+});
+
 console.log("Sintaxis");
 await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
   const { execFileSync } = await import("node:child_process");
