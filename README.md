@@ -1,0 +1,95 @@
+# Asistente Clínico (web)
+
+Página web de apoyo a la decisión clínica para medicina interna, basada en el skill **clinical-assistant v7.0**. Funciona con IA gratuita (Groq, con OpenRouter de respaldo), así que no consume tokens de Claude. La evidencia se consulta en vivo en PubMed, ClinicalTrials.gov y Europe PMC.
+
+> ⚠️ Es una herramienta de **apoyo a la decisión**. Todo lo que produce es un borrador que el médico tratante debe revisar. No es un diagnóstico ni una prescripción.
+
+## Qué hace
+
+| Pestaña | Qué hace | ¿Necesita IA? |
+|---|---|---|
+| 🩺 **Analizar caso** | Estructura el caso, arma el diferencial con entidades nombradas y sus pruebas discriminantes, identifica datos "bisagra", busca guías, metaanálisis y ensayos en PubMed, busca ensayos reclutando (primero los que tienen sede en México), y genera la junta clínica y el plan como árbol de decisión. Permite agregar datos de seguimiento. | Sí |
+| 📚 **Buscar evidencia** | Traduce la pregunta al inglés, busca en PubMed y ordena por nivel: guías → metaanálisis → ECA → observacionales. Excluye artículos retractados y marca erratas. Botón opcional para que la IA compare los estudios. | No (la síntesis sí) |
+| 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
+| 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
+
+### Protecciones del skill que conserva
+
+- **Filtro de citas:** la IA solo puede citar artículos que la página recuperó. Cualquier PMID o NCT que no venga de la búsqueda se elimina automáticamente y se marca en rojo. Así se evita la falla más peligrosa: las referencias inventadas.
+- **Privacidad:** antes de enviar el texto, la página borra CURP, RFC, teléfonos, correos, números de expediente o NSS y nombres precedidos de "Sr./Sra./paciente". Además pide confirmar que no se escribieron datos identificables.
+- **Reglas de razonamiento** (en `js/prompts.js`): confianza calibrada con "cambiaría si…", diferencial con nombre, auditoría de "ya se descartó", reconstrucción antes de heredar un diagnóstico, residuo de hallazgos sin explicar, bisagras convertidas en árbol de decisión con un "mientras tanto" concreto, escala de novedad N0–N3, revisión de polifarmacia, proporcionalidad y contexto mexicano.
+- **Alerta de urgencia:** si el caso describe una urgencia, el análisis se detiene hasta que el médico confirme que el paciente ya está atendido.
+
+### Lo que no incluye (frente al skill en Claude)
+
+Para caber en los límites gratuitos, el flujo de 8 fases se condensó en 2 llamadas a la IA. No incluye: análisis de imágenes, el ciclo de investigación diagnóstica profunda de 4 rondas, las 90 verificaciones de calidad ni la exportación a Word o PDF (en su lugar hay un botón para imprimir o guardar como PDF). Los modelos gratuitos razonan menos que Claude, así que los casos muy complejos siguen siendo mejores en el skill original.
+
+---
+
+## Instalación (≈30 minutos, todo gratis)
+
+Se necesitan 3 cuentas: **Groq** (la IA), **Cloudflare** (guarda las claves) y **GitHub** (la página).
+
+### 1. Clave de Groq (IA principal)
+1. Cree una cuenta en <https://console.groq.com>.
+2. Vaya a **API Keys → Create API Key** y copie la clave (empieza con `gsk_`). Guárdela; solo se muestra una vez.
+
+### 2. Claves opcionales
+- **OpenRouter** (respaldo cuando Groq está saturado): cree una cuenta en <https://openrouter.ai> y luego vaya a **Keys → Create key**. Los modelos gratuitos de OpenRouter pueden pasar por proveedores que guardan las consultas. Por eso la página quita los identificadores antes de enviar el texto. Si prefiere no usarlo, omita esta clave.
+- **NCBI** (sube el límite de PubMed de 3 a 10 consultas por segundo): en <https://www.ncbi.nlm.nih.gov/account/>, entre a **Account settings → API Key Management → Create**.
+
+### 3. El Worker de Cloudflare (guarda las claves)
+1. Cree una cuenta en <https://dash.cloudflare.com>.
+2. Vaya a **Workers & Pages → Create → Create Worker**, póngale de nombre `asistente-clinico` y dé clic en **Deploy**.
+3. Dé clic en **Edit code**, borre todo, pegue el contenido de `worker/worker.js` y dé clic en **Deploy**.
+4. Vaya a **Settings → Variables and Secrets** y agregue lo siguiente (use el tipo **Secret** para las claves):
+
+| Nombre | Valor |
+|---|---|
+| `ACCESS_CODE` | Un código que usted invente (p. ej. `Internista-2026!`). Su suegro lo escribirá una sola vez. |
+| `GROQ_API_KEY` | La clave del paso 1 |
+| `OPENROUTER_API_KEY` | (opcional) |
+| `NCBI_API_KEY` | (opcional) |
+| `ALLOWED_ORIGIN` | La dirección de la página del paso 4, p. ej. `https://su-usuario.github.io` (sin nada después de `.io`) |
+
+5. Copie la dirección del Worker, por ejemplo `https://asistente-clinico.su-usuario.workers.dev`.
+
+### 4. La página en GitHub Pages
+1. En GitHub, cree un repositorio nuevo (p. ej. `asistente-clinico`). Para usar Pages gratis el repositorio debe ser **público**. No pasa nada: las claves viven en Cloudflare, no en el código.
+2. Dé clic en **Add file → Upload files** y arrastre todo el contenido de esta carpeta.
+3. Vaya a **Settings → Pages → Source: Deploy from a branch → Branch: `main` / `(root)` → Save**.
+4. En 1 o 2 minutos la página estará en `https://su-usuario.github.io/asistente-clinico/`.
+
+### 5. Conectar y probar
+1. Abra la página y vaya a **⚙️ Ajustes**.
+2. Pegue la dirección del Worker, escriba el `ACCESS_CODE`, dé clic en **Guardar** y luego en **Probar conexión**.
+3. Debe aparecer "Conexión correcta". Arriba a la derecha dirá **IA conectada**.
+4. En la computadora de su suegro: haga estos mismos ajustes una vez y agregue la página a favoritos. En el celular: menú del navegador → "Agregar a pantalla de inicio".
+
+---
+
+## Mantenimiento
+
+**Si un modelo deja de funcionar** (los proveedores cambian sus modelos gratuitos), no hace falta tocar el código. En Cloudflare agregue la variable `PROVIDERS` con este formato y ajuste el campo `model`:
+
+```json
+[
+  {"name":"groq","url":"https://api.groq.com/openai/v1/chat/completions","key":"GROQ_API_KEY","model":"openai/gpt-oss-120b","extra":{"reasoning_effort":"low"}},
+  {"name":"openrouter","url":"https://openrouter.ai/api/v1/chat/completions","key":"OPENROUTER_API_KEY","model":"openrouter/free","extra":{}}
+]
+```
+
+Sirve cualquier proveedor compatible con el formato de OpenAI: agregue su clave como secreto con el nombre que ponga en `key`. Los modelos disponibles están en <https://console.groq.com/docs/models>.
+
+**Límites gratuitos:** Groq limita los tokens por minuto. Un análisis de caso hace 2 llamadas; si la segunda choca con el límite, la página pasa a OpenRouter o espera sola los segundos necesarios y lo muestra en pantalla ("Límite gratuito: esperando 20 s").
+
+**Editar las instrucciones clínicas:** están en `js/prompts.js`. Manténgalas cortas: cada palabra cuenta contra el límite gratuito.
+
+**Pruebas** (opcional, para quien modifique el código):
+```bash
+npm i @xmldom/xmldom
+node tests/run.mjs
+```
+
+## Créditos y licencia
+Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).

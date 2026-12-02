@@ -1,0 +1,124 @@
+// Pruebas de la lógica (sin navegador). Uso: node tests/run.mjs
+// Requiere: npm i @xmldom/xmldom (solo para probar el lector de PubMed)
+import assert from "node:assert/strict";
+import { CALCULATORS } from "../js/calculators.js";
+import { deidentify } from "../js/deid.js";
+import { translateQuery, looksSpanish } from "../js/dict.js";
+import { citationGate, renderMarkdown } from "../js/markdown.js";
+import { buildQueries, classify, createSources } from "../js/sources.js";
+import worker, { parseWait } from "../worker/worker.js";
+import * as P from "../js/prompts.js";
+
+let pass = 0, fail = 0;
+async function t(name, fn) { try { await fn(); pass++; console.log("  ✔", name); } catch (e) { fail++; console.log("  ✘", name, "\n     ", e.message); } }
+const calc = (id, v) => { const c = CALCULATORS.find(x => x.id === id); return c.compute.call(c, v); };
+
+console.log("Calculadoras");
+await t("CKD-EPI 2021: hombre 60 a, Cr 1.0 → 86", () => assert.match(calc("tfg", { sexo: "M", edad: 60, cr: 1.0 }).result, /TFGe 86 /));
+await t("CKD-EPI 2021: mujer 70 a, Cr 1.4, ACR 350 → G3b A3", () => { const r = calc("tfg", { sexo: "F", edad: 70, cr: 1.4, acr: 350 }); assert.match(r.result, /G3b A3/); assert.equal(r.level, "alert"); });
+await t("HOMA-IR 100 × 10 / 405 = 2.47", () => assert.match(calc("homa", { glu: 100, ins: 10 }).result, /2\.47/));
+await t("TyG ln(150·100/2) = 8.92", () => assert.match(calc("tyg", { tg: 150, glu: 100 }).result, /8\.92/));
+await t("FIB-4 50 a, AST 40, ALT 30, plt 200 = 1.83 indeterminado", () => { const r = calc("fib4", { edad: 50, ast: 40, alt: 30, plt: 200 }); assert.match(r.result, /1\.83/); assert.match(r.result, /indeterminado/); });
+await t("FIB-4 ≥65 años usa corte bajo 2.0", () => assert.match(calc("fib4", { edad: 70, ast: 30, alt: 30, plt: 200 }).result, /bajo/));
+await t("MELD-Na bili 2, INR 1.5, Cr 1.2, Na 130 → 21 (MELD 15)", () => assert.match(calc("meld", { bili: 2, inr: 1.5, cr: 1.2, na: 130 }).result, /MELD-Na 21 \(MELD 15\)/));
+await t("Child-Pugh 8 = clase B", () => assert.match(calc("child", { bili: 2.5, alb: 3.0, inr: 1.5, asc: "2", enc: "1" }).result, /8 puntos — clase B/));
+await t("Síndrome metabólico 3/5 cumple", () => assert.match(calc("sm", { sexo: "M", cintura: 100, tg: 200, hdl: 45, pas: 120, pad: 80, glu: 110 }).result, /CUMPLE.*3 de 5/));
+await t("Síndrome metabólico: tratamiento cuenta como criterio", () => assert.match(calc("sm", { sexo: "F", cintura: 85, tg_tx: true, hdl: 55, pa_tx: true }).result, /CUMPLE/));
+await t("CHA2DS2-VA mujer 76, HTA → VA 3 / VASc 4", () => assert.match(calc("cha2ds2", { sexo: "F", edad: 76, hta: true }).result, /VA 3 · CHA₂DS₂-VASc 4/));
+await t("Wells TEP con criterios fraccionarios = 4.5 probable", () => assert.match(calc("wellstep", { tvp: true, fc: true }).result, /4\.5 puntos — TEP probable/));
+await t("Wells TVP con diagnóstico alternativo resta 2", () => assert.match(calc("wellstvp", { ca: true, otro: true }).result, /^-1 puntos/));
+await t("Bayes: pre 10%, S 90%, E 95% → post+ 66.7% (ejemplo del skill)", () => assert.match(calc("bayes", { pre: 10, sens: 90, esp: 95 }).result, /66\.7%/));
+await t("Bayes con umbral detecta si cambia la decisión", () => assert.match(calc("bayes", { pre: 10, sens: 90, esp: 95, umbral_t: 50 }).detail.join(" "), /cruza un umbral/));
+await t("FINDRISC suma correcta (55 a, IMC 31, cintura 103 H, sin actividad, familiar 1er grado) = 17 alto", () =>
+  assert.match(calc("findrisc", { sexo: "M", edad: 55, imc: 31, cintura: 103, act: "no", veg: "si", fam: "5" }).result, /17 puntos — riesgo alto/));
+await t("Datos faltantes se informan, no se estiman", () => assert.match(calc("tfg", { sexo: "M" }).error, /Faltan/));
+
+console.log("Privacidad");
+await t("Quita CURP, teléfono, expediente y nombre", () => {
+  const r = deidentify("Paciente Juan Pérez López, CURP PELJ650312HDFRPN09, tel 55 1234 5678, expediente 123456. Glucosa 250 mg/dL, plaquetas 250000.");
+  assert.doesNotMatch(r.text, /Juan|PELJ|1234 5678|123456/); assert.match(r.text, /Glucosa 250 mg\/dL/); assert.ok(r.removed.length >= 4);
+});
+await t("No borra valores clínicos comunes", () => { const s = "TA 130/85, FC 88, HbA1c 9.1%, TFGe 52, 58 años"; assert.equal(deidentify(s).text, s); });
+
+console.log("Traducción sin IA");
+await t("Frase compuesta y fármaco", () => { const r = translateQuery("tratamiento del síndrome metabólico con semaglutida"); assert.match(r.query, /metabolic syndrome/); assert.match(r.query, /semaglutide/); });
+await t("Detecta español", () => { assert.ok(looksSpanish("diabetes tipo 2 en adultos")); assert.ok(!looksSpanish("metformin heart failure")); });
+
+console.log("Filtro de citas");
+await t("Mantiene citas recuperadas y elimina inventadas", () => {
+  const g = citationGate("Ver [PMID:111111] y [PMID:999999]; ensayo NCT01234567 y NCT07654321.", new Set(["111111"]), new Set(["NCT01234567"]));
+  assert.deepEqual(g.used, ["111111"]); assert.deepEqual(g.removed.sort(), ["999999", "NCT07654321"].sort());
+  const html = renderMarkdown(g.md); assert.match(html, /pubmed\.ncbi\.nlm\.nih\.gov\/111111/); assert.match(html, /cita no verificable eliminada/); assert.doesNotMatch(html, /999999/);
+});
+await t("El Markdown escapa HTML de la IA", () => assert.doesNotMatch(renderMarkdown("<script>alert(1)</script> **x**"), /<script>/));
+await t("Tablas y árbol de decisión", () => { const h = renderMarkdown("| A | B |\n|---|---|\n| 1 | 2 |\n\nDECISIÓN: péptido C\n├─ SI bajo → insulina\n└─ MIENTRAS TANTO → x"); assert.match(h, /<table>/); assert.match(h, /class="tree"/); });
+await t("Texto raro no causa bucle infinito", () => { renderMarkdown("|sin cierre\n- \n#\n```\nabierto"); });
+
+console.log("PubMed");
+await t("Consultas por enfoque", () => { const q = buildQueries("metformin", { focus: "diagnostico", years: 5, now: new Date("2026-12-02") }); assert.deepEqual(q.map(x => x.key), ["guia", "ma", "dx"]); assert.match(q[0].term, /"2021"\[dp\]/); assert.match(q[0].term, /retracted publication/); });
+await t("Clasifica por diseño", () => { assert.equal(classify(["Journal Article", "Randomized Controlled Trial"]).key, "eca"); assert.equal(classify(["Review", "Systematic Review"]).key, "ma"); assert.equal(classify(["Practice Guideline"]).key, "guia"); });
+await t("Lee XML de PubMed, excluye retractados y marca erratas", async () => {
+  const { DOMParser } = await import("@xmldom/xmldom");
+  const xml = `<PubmedArticleSet>
+   <PubmedArticle><MedlineCitation><PMID>111</PMID><Article><Journal><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue><Title>Lancet</Title><ISOAbbreviation>Lancet</ISOAbbreviation></Journal>
+   <ArticleTitle>Semaglutide in CKD.</ArticleTitle><Abstract><AbstractText Label="BACKGROUND">bg</AbstractText><AbstractText Label="CONCLUSIONS">It reduced kidney events.</AbstractText></Abstract>
+   <AuthorList><Author><LastName>Perkovic</LastName></Author></AuthorList><Language>eng</Language><PublicationTypeList><PublicationType>Randomized Controlled Trial</PublicationType></PublicationTypeList></Article>
+   <CommentsCorrectionsList><CommentsCorrections RefType="ErratumIn"/></CommentsCorrectionsList></MedlineCitation>
+   <PubmedData><ArticleIdList><ArticleId IdType="doi">10.1/x</ArticleId></ArticleIdList></PubmedData></PubmedArticle>
+   <PubmedArticle><MedlineCitation><PMID>222</PMID><Article><Journal><JournalIssue><PubDate><Year>2023</Year></PubDate></JournalIssue></Journal><ArticleTitle>Bad.</ArticleTitle>
+   <PublicationTypeList><PublicationType>Retracted Publication</PublicationType></PublicationTypeList></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>`;
+  const src = createSources({
+    getText: async url => url.includes("esearch") ? JSON.stringify({ esearchresult: { count: "2", idlist: ["111", "222"] } }) : xml,
+    parseXML: s => new DOMParser().parseFromString(s, "text/xml"),
+  });
+  const r = await src.searchPubmed([{ label: "x", term: "x", retmax: 5 }]);
+  assert.equal(r.articles.length, 1); assert.equal(r.retracted.length, 1);
+  const a = r.articles[0];
+  assert.equal(a.level, "eca"); assert.equal(a.doi, "10.1/x"); assert.equal(a.snippet, "It reduced kidney events."); assert.ok(a.flags.includes("fe de erratas publicada"));
+  assert.match(P.evidenceBlock(r.articles), /\[PMID:111\] 2024 · Ensayo clínico aleatorizado/);
+});
+
+console.log("Worker");
+const env = { ACCESS_CODE: "abc123", GROQ_API_KEY: "g", OPENROUTER_API_KEY: "o", ALLOWED_ORIGIN: "https://doc.github.io" };
+const req = (path, opts = {}) => new Request("https://w.dev" + path, { ...opts, headers: { Origin: "https://doc.github.io", "X-Access-Code": "abc123", "Content-Type": "application/json", ...(opts.headers || {}) } });
+const body = JSON.stringify({ messages: [{ role: "system", content: "s" }, { role: "user", content: "u" }], json: true });
+await t("Rechaza código incorrecto", async () => assert.equal((await worker.fetch(req("/api/health", { headers: { "X-Access-Code": "nope" } }), env)).status, 401));
+await t("Groq saturado → pasa a OpenRouter", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, o) => { calls.push(url); return url.includes("groq") ? new Response("{}", { status: 429, headers: { "retry-after": "12" } })
+    : new Response(JSON.stringify({ model: "m", choices: [{ message: { content: "hola" } }] }), { status: 200 }); };
+  const r = await worker.fetch(req("/api/chat", { method: "POST", body }), env); const j = await r.json();
+  assert.equal(j.provider, "openrouter"); assert.equal(j.content, "hola"); assert.equal(calls.length, 2);
+  assert.equal(r.headers.get("Access-Control-Allow-Origin"), "https://doc.github.io");
+});
+await t("Todos saturados → 429 con tiempo de espera", async () => {
+  globalThis.fetch = async () => new Response("{}", { status: 429, headers: { "x-ratelimit-reset-tokens": "7.66s" } });
+  const r = await worker.fetch(req("/api/chat", { method: "POST", body }), env); const j = await r.json();
+  assert.equal(r.status, 429); assert.equal(j.retry_after, 8);
+});
+await t("Modo JSON no soportado → reintenta sin él", async () => {
+  let n = 0; globalThis.fetch = async (u, o) => { n++; const b = JSON.parse(o.body); return b.response_format ? new Response("{}", { status: 400 }) : new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body }), env)).json(); assert.equal(j.provider, "groq"); assert.equal(n, 2);
+});
+await t("Proxy solo a dominios permitidos y añade clave NCBI", async () => {
+  assert.equal((await worker.fetch(req("/api/proxy?url=" + encodeURIComponent("https://evil.com/x")), env)).status, 403);
+  let seen = ""; globalThis.fetch = async u => { seen = u; return new Response("{}", { status: 200 }); };
+  await worker.fetch(req("/api/proxy?url=" + encodeURIComponent("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?term=x")), { ...env, NCBI_API_KEY: "K" });
+  assert.match(seen, /api_key=K/);
+});
+await t("Rechaza textos excesivos (protege la cuota)", async () => {
+  const big = JSON.stringify({ messages: [{ role: "user", content: "x".repeat(50000) }] });
+  assert.equal((await worker.fetch(req("/api/chat", { method: "POST", body: big }), env)).status, 413);
+});
+await t("parseWait entiende formatos de Groq", () => { assert.equal(parseWait("2m30s"), 150); assert.equal(parseWait("7.66s"), 7.66); });
+
+console.log("Presupuesto de tokens (aprox. 1 token ≈ 3.5 caracteres en español)");
+await t("Instrucciones del análisis de caso caben en el límite gratuito", () => {
+  const tok = s => Math.round(s.length / 3.5);
+  const sys2 = tok(P.CORE + P.CASE_BOARD);
+  console.log(`      sistema paso 1 ≈ ${tok(P.CORE + P.CASE_STRUCTURE)} tokens · sistema paso 2 ≈ ${sys2} tokens`);
+  assert.ok(sys2 < 2400);
+});
+
+console.log(`\n${pass} correctas, ${fail} fallidas`);
+process.exit(fail ? 1 : 0);

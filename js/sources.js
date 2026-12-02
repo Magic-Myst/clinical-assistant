@@ -1,0 +1,181 @@
+// Búsqueda en vivo: PubMed (E-utilities), ClinicalTrials.gov (API v2) y Europe PMC (preprints).
+// Este módulo no usa IA. Recibe una función getText(url) para poder pasar por el Worker
+// y un parseXML(texto) (DOMParser en el navegador) para leer las respuestas de PubMed.
+
+const EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
+
+// ---------- Clasificación por diseño de estudio ----------
+// Nivel GRADE *inicial* según el diseño. No sustituye la evaluación completa
+// (sesgo, inconsistencia, imprecisión, etc.): eso lo hace el médico o la IA con advertencia.
+const LEVELS = [
+  { rank: 1, key: "guia", label: "Guía de práctica clínica", grade: "Guía (evaluar con AGREE II)", match: /practice guideline|^guideline$|consensus development conference/i },
+  { rank: 2, key: "ma", label: "Metaanálisis / revisión sistemática", grade: "⊕⊕⊕⊕ inicial si agrupa ECA", match: /meta-analysis|systematic review/i },
+  { rank: 3, key: "eca", label: "Ensayo clínico aleatorizado", grade: "⊕⊕⊕⊕ inicial", match: /randomized controlled trial|equivalence trial|pragmatic clinical trial/i },
+  { rank: 4, key: "ensayo", label: "Ensayo clínico no aleatorizado", grade: "⊕⊕○○ inicial", match: /^clinical trial/i },
+  { rank: 4, key: "obs", label: "Estudio observacional", grade: "⊕⊕○○ inicial", match: /observational study|comparative study|multicenter study|cohort|validation study|evaluation study/i },
+  { rank: 5, key: "rev", label: "Revisión narrativa", grade: "⊕○○○ (contexto)", match: /^review$|scoping review/i },
+  { rank: 6, key: "caso", label: "Reporte de caso", grade: "⊕○○○", match: /case reports/i },
+];
+const OTHER = { rank: 5, key: "otro", label: "Otro diseño", grade: "sin clasificar" };
+
+export function classify(pubTypes) {
+  let best = OTHER;
+  for (const pt of pubTypes) {
+    for (const lv of LEVELS) {
+      if (lv.match.test(pt.trim()) && lv.rank < best.rank) best = lv;
+    }
+  }
+  return best;
+}
+
+// ---------- Constructor de consultas ----------
+const HUMANS = 'NOT (animals[mh] NOT humans[mh]) NOT "retracted publication"[pt]';
+
+// Qué tipos de estudio buscar según el enfoque de la pregunta.
+export const FOCUS_BUCKETS = {
+  tratamiento: ["guia", "ma", "eca", "otros"],
+  diagnostico: ["guia", "ma", "dx"],
+  pronostico: ["guia", "ma", "px"],
+  general: ["guia", "ma", "eca", "otros"],
+  guia: ["guia", "ma"],           // usados por el análisis de caso
+  caso_tx: ["ma", "eca"],
+  caso_dx: ["dx", "ma"],
+};
+
+export function buildQueries(q, { years = 5, focus = "general", retmax = 5, now = new Date() } = {}) {
+  const y0 = now.getFullYear() - years;
+  const date = `("${y0}"[dp] : "3000"[dp])`;
+  const base = `(${q.trim()})`;
+  const all = {
+    guia: { label: "Guías", term: `${base} AND (guideline[pt] OR practice guideline[pt] OR consensus[ti] OR "position statement"[ti] OR "standards of care"[ti] OR guideline*[ti]) AND ${date} ${HUMANS}` },
+    ma: { label: "Metaanálisis y revisiones sistemáticas", term: `${base} AND (systematic[sb] OR meta-analysis[pt]) AND ${date} ${HUMANS}` },
+    eca: { label: "Ensayos aleatorizados", term: `${base} AND randomized controlled trial[pt] AND ${date} ${HUMANS}` },
+    dx: { label: "Diagnóstico (filtro clínico de PubMed)", term: `${base} AND diagnosis/narrow[filter] AND ${date} ${HUMANS}` },
+    px: { label: "Pronóstico (filtro clínico de PubMed)", term: `${base} AND prognosis/narrow[filter] AND ${date} ${HUMANS}` },
+    otros: { label: "Otros estudios recientes", term: `${base} AND ${date} ${HUMANS}` },
+  };
+  return (FOCUS_BUCKETS[focus] || FOCUS_BUCKETS.general).map(k => ({ key: k, ...all[k], retmax: k === "otros" ? Math.min(3, retmax) : retmax }));
+}
+
+// ---------- PubMed ----------
+function textOf(node) { return node ? node.textContent.replace(/\s+/g, " ").trim() : ""; }
+
+function pickSnippet(parts, max = 400) {
+  if (!parts.length) return "(sin resumen disponible)";
+  const pref = parts.filter(p => /conclusion|interpretation|results|findings/i.test(p.label));
+  let txt = (pref.length ? pref.map(p => p.text).join(" ") : parts.map(p => p.text).join(" "));
+  if (!pref.length && txt.length > max) {
+    // Sin secciones: quedarse con el final del resumen, donde suelen estar las conclusiones.
+    const sents = txt.split(/(?<=[.!?])\s+/);
+    txt = sents.slice(-3).join(" ");
+  }
+  return txt.length > max ? txt.slice(0, max - 1).replace(/\s\S*$/, "") + "…" : txt;
+}
+
+export function parsePubmedXML(doc) {
+  const out = [];
+  for (const art of doc.getElementsByTagName("PubmedArticle")) {
+    const cit = art.getElementsByTagName("MedlineCitation")[0];
+    const pmid = textOf(cit.getElementsByTagName("PMID")[0]);
+    const title = textOf(art.getElementsByTagName("ArticleTitle")[0]).replace(/\.$/, "");
+    const journal = textOf(art.getElementsByTagName("ISOAbbreviation")[0]) || textOf(art.getElementsByTagName("Title")[0]);
+    let year = textOf(art.getElementsByTagName("PubDate")[0]?.getElementsByTagName("Year")[0]);
+    if (!year) year = (textOf(art.getElementsByTagName("MedlineDate")[0]).match(/\d{4}/) || [""])[0];
+    const authors = [...art.getElementsByTagName("Author")].slice(0, 3).map(a =>
+      textOf(a.getElementsByTagName("LastName")[0]) || textOf(a.getElementsByTagName("CollectiveName")[0])).filter(Boolean);
+    const nAuthors = art.getElementsByTagName("Author").length;
+    const pubTypes = [...art.getElementsByTagName("PublicationType")].map(textOf);
+    const parts = [...art.getElementsByTagName("AbstractText")].map(n => ({ label: n.getAttribute("Label") || n.getAttribute("NlmCategory") || "", text: textOf(n) }));
+    let doi = "";
+    for (const id of art.getElementsByTagName("ArticleId")) if (id.getAttribute("IdType") === "doi") doi = textOf(id);
+    const corr = [...art.getElementsByTagName("CommentsCorrections")].map(c => c.getAttribute("RefType"));
+    const lang = textOf(art.getElementsByTagName("Language")[0]);
+
+    const flags = [];
+    const retracted = pubTypes.some(p => /retracted publication/i.test(p)) || corr.includes("RetractionIn");
+    if (corr.includes("ExpressionOfConcernIn")) flags.push("⚠ expresión de preocupación");
+    if (corr.includes("ErratumIn")) flags.push("fe de erratas publicada");
+    if (pubTypes.some(p => /preprint/i.test(p))) flags.push("preprint (N3)");
+    if (lang === "spa") flags.push("en español");
+
+    const lv = classify(pubTypes);
+    out.push({
+      pmid, title, journal, year, doi, pubTypes, retracted, flags,
+      authors: authors.join(", ") + (nAuthors > 3 ? " et al." : ""),
+      level: lv.key, rank: lv.rank, levelLabel: lv.label, grade: lv.grade,
+      snippet: pickSnippet(parts),
+      abstract: parts.map(p => (p.label ? p.label + ": " : "") + p.text).join("\n"),
+      url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+    });
+  }
+  return out;
+}
+
+export function createSources({ getText, parseXML }) {
+  async function esearch(term, retmax) {
+    const url = `${EUTILS}esearch.fcgi?db=pubmed&retmode=json&sort=relevance&retmax=${retmax}&term=${encodeURIComponent(term)}`;
+    const j = JSON.parse(await getText(url, "ncbi"));
+    return { ids: j.esearchresult?.idlist || [], count: +(j.esearchresult?.count || 0) };
+  }
+  async function efetch(ids) {
+    if (!ids.length) return [];
+    const url = `${EUTILS}efetch.fcgi?db=pubmed&retmode=xml&id=${ids.join(",")}`;
+    return parsePubmedXML(parseXML(await getText(url, "ncbi")));
+  }
+
+  // Ejecuta las consultas (en serie, para respetar el límite de NCBI) y devuelve artículos
+  // sin duplicados, ordenados por nivel de evidencia y luego por año.
+  async function searchPubmed(queries, onProgress = () => {}) {
+    const ids = new Map(); const log = [];
+    for (const q of queries) {
+      onProgress(`PubMed: ${q.label}…`);
+      try {
+        const r = await esearch(q.term, q.retmax);
+        log.push({ label: q.label, term: q.term, found: r.count, used: r.ids.length });
+        for (const id of r.ids) if (!ids.has(id)) ids.set(id, q.label);
+      } catch (e) {
+        log.push({ label: q.label, term: q.term, error: String(e.message || e) });
+      }
+    }
+    const arts = await efetch([...ids.keys()]);
+    const retracted = arts.filter(a => a.retracted);
+    const kept = arts.filter(a => !a.retracted)
+      .sort((a, b) => a.rank - b.rank || (+b.year || 0) - (+a.year || 0));
+    return { articles: kept, retracted, log };
+  }
+
+  async function searchTrials(condition, { countryFirst = "Mexico", max = 8 } = {}) {
+    if (!condition) return [];
+    const status = encodeURIComponent("RECRUITING|NOT_YET_RECRUITING");
+    const url = `https://clinicaltrials.gov/api/v2/studies?format=json&pageSize=${max}&query.cond=${encodeURIComponent(condition)}&filter.overallStatus=${status}`;
+    const j = JSON.parse(await getText(url, "ctgov"));
+    const trials = (j.studies || []).map(s => {
+      const p = s.protocolSection || {};
+      const countries = [...new Set((p.contactsLocationsModule?.locations || []).map(l => l.country).filter(Boolean))];
+      return {
+        nct: p.identificationModule?.nctId,
+        title: p.identificationModule?.briefTitle || "",
+        status: p.statusModule?.overallStatus === "RECRUITING" ? "Reclutando" : "Aún no recluta",
+        phase: (p.designModule?.phases || []).join("/").replace(/PHASE/g, "Fase ").replace(/EARLY_Fase 1/, "Fase 1 temprana").replace(/NA/, "N/A"),
+        countries,
+        local: countries.includes(countryFirst),
+        url: `https://clinicaltrials.gov/study/${p.identificationModule?.nctId}`,
+      };
+    }).filter(t => t.nct);
+    return trials.sort((a, b) => (b.local - a.local));
+  }
+
+  async function searchPreprints(q, { years = 2, max = 5, now = new Date() } = {}) {
+    const y0 = now.getFullYear() - years;
+    const query = `(${q}) AND SRC:PPR AND FIRST_PDATE:[${y0}-01-01 TO ${now.getFullYear() + 1}-12-31]`;
+    const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=lite&pageSize=${max}&query=${encodeURIComponent(query)}`;
+    const j = JSON.parse(await getText(url, "epmc"));
+    return (j.resultList?.result || []).map(r => ({
+      id: r.id, title: (r.title || "").replace(/\.$/, ""), date: r.firstPublicationDate || r.pubYear,
+      server: r.bookOrReportDetails?.publisher || "preprint", doi: r.doi || "",
+      url: `https://europepmc.org/article/PPR/${r.id}`,
+    }));
+  }
+
+  return { searchPubmed, searchTrials, searchPreprints };
+}
