@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=2.0";
-import { createClient, parseJSONLoose } from "./ai.js?v=2.0";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.0";
-import * as P from "./prompts.js?v=2.0";
-import { deidentify } from "./deid.js?v=2.0";
-import { translateQuery, looksSpanish } from "./dict.js?v=2.0";
-import { citationGate, renderMarkdown } from "./markdown.js?v=2.0";
-import { CALCULATORS } from "./calculators.js?v=2.0";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.0";
-import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.0";
-import { shrinkImage } from "./images.js?v=2.0";
-export const APP_VERSION = "2.0";
+import { loadSettings, saveSettings } from "./config.js?v=2.1";
+import { createClient, parseJSONLoose } from "./ai.js?v=2.1";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.1";
+import * as P from "./prompts.js?v=2.1";
+import { deidentify } from "./deid.js?v=2.1";
+import { translateQuery, looksSpanish } from "./dict.js?v=2.1";
+import { citationGate, renderMarkdown } from "./markdown.js?v=2.1";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=2.1";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.1";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.1";
+import { shrinkImage } from "./images.js?v=2.1";
+export const APP_VERSION = "2.1";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -167,7 +167,7 @@ const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrec
 //  - una sola voz → no se toca: se muestra para que el médico decida.
 // El consejo se arma con las tareas que ofrece el Worker (verify y council_*): agregar un revisor más
 // es solo agregar "council_e" en la variable PROVIDERS de Cloudflare.
-let COUNCIL = [["verify", "Revisor 1"], ["council_b", "Revisor 2"], ["council_c", "Revisor 3"], ["council_d", "Revisor 4"], ["council_e", "Revisor 5"]];
+let COUNCIL = [["verify", "Revisor 1"], ["council_b", "Revisor 2"], ["council_c", "Revisor 3"], ["council_d", "Revisor 4"], ["council_e", "Revisor 5"], ["council_f", "Revisor 6"]];
 function setCouncil(tasks) {
   const t = Object.keys(tasks || {}).filter(k => (k === "verify" || /^council_/.test(k)) && (tasks[k] || []).length).sort();
   if (t.length) COUNCIL = t.map((k, i) => [k, `Revisor ${i + 1}`]);
@@ -176,7 +176,10 @@ async function reviewAnalysis(content, ctx, onWait) {
   const issues = codeChecks(content, { ...ctx, caseText: [ctx.caseText, ctx.calcs, ctx.memoText].filter(Boolean).join("\n") });
   const user = `CASO ORIGINAL:\n${ctx.caseText}\n\n${ctx.calcs || "CÁLCULOS VERIFICADOS: ninguno"}\n\n${ctx.memoText || "MEMO DE IMAGEN: no hay"}\n\n${P.evidenceBlock(ctx.articles || [])}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}» (${i.explicacion})`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
-  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user }, onWait);
+  // Versión corta para revisores con tope de tamaño (GPT de GitHub Models): resúmenes recortados y caso recortado.
+  const short = `CASO ORIGINAL (recortado):\n${ctx.caseText.slice(0, 2500)}\n\n${(ctx.calcs || "").slice(0, 1500)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 400) })))}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
+    issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}»`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
+  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user: task === "council_f" ? short : user }, onWait);
   const runs = await Promise.allSettled(COUNCIL.map(([task]) => ask(task)));
   // Reintento único para los revisores que fallaron (límite por minuto): se espera y se piden uno por uno.
   const failed = runs.map((r, i) => r.status === "rejected" && r.reason?.code !== 401 ? i : -1).filter(i => i >= 0);
@@ -190,9 +193,10 @@ async function reviewAnalysis(content, ctx, onWait) {
     if (r.status !== "fulfilled") { onAuthError(r.reason); panel.push({ label: COUNCIL[i][1], ok: false, error: r.reason?.message || "sin respuesta" }); return; }
     let probs = [];
     try { probs = (parseJSONLoose(r.value.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1)
-      .filter(p => !(ctx.protect || []).some(x => findLoose(x, p.cita) !== -1)).slice(0, 10); } catch { /* respuesta no válida */ }
-    const dup = seenModels.has(r.value.model); seenModels.add(r.value.model);
-    panel.push({ label: COUNCIL[i][1], ok: !dup, dup, model: r.value.model, probs: dup ? [] : probs });
+      .filter(p => !(ctx.protect || []).some(x => findLoose(x, p.cita) !== -1)).filter(p => isPatientClaim(p, content)).slice(0, 10); } catch { /* respuesta no válida */ }
+    const self = ctx.writer && r.value.model === ctx.writer; // un modelo no revisa su propio texto
+    const dup = self || seenModels.has(r.value.model); seenModels.add(r.value.model);
+    panel.push({ label: COUNCIL[i][1], ok: !dup, dup, self, model: r.value.model, probs: dup ? [] : probs });
   });
   const voters = panel.filter(x => x.ok);
   // Agrupar por frase señalada
@@ -223,7 +227,7 @@ const councilLine = rv => { const v = (rv.panel || []).filter(x => x.ok).length;
 function reviewHTML(rv) {
   const voters = (rv.panel || []).filter(x => x.ok);
   let h = `<section class="review" aria-labelledby="rev-h"><h2 id="rev-h">Acta del consejo de revisión</h2>`;
-  h += `<ul class="panel-list">${(rv.panel || []).map(p => `<li>${esc(p.label)}: ${p.ok ? esc(p.model) + `, ${plural(p.probs.length, "observación", "observaciones")}` : p.dup ? `mismo modelo que otro revisor (${esc(p.model)}); no vota dos veces` : "no disponible (" + esc(p.error) + ")"}</li>`).join("")}<li>Página: citas, cifras, cálculos, niveles y frases comprobados por código</li></ul>`;
+  h += `<ul class="panel-list">${(rv.panel || []).map(p => `<li>${esc(p.label)}: ${p.ok ? esc(p.model) + `, ${plural(p.probs.length, "observación", "observaciones")}` : p.self ? `es el mismo modelo que redactó (${esc(p.model)}); no revisa su propio texto` : p.dup ? `mismo modelo que otro revisor (${esc(p.model)}); no vota dos veces` : "no disponible (" + esc(p.error) + ")"}</li>`).join("")}<li>Página: citas, cifras, cálculos, niveles y frases comprobados por código</li></ul>`;
   if (voters.length <= 1) h += `<p class="hint">Solo ${voters.length ? "un revisor respondió" : "la página revisó"}; sin consejo completo, las correcciones no tienen confirmación cruzada.</p>`;
   if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
   const why = a => a.code ? "detectado por la página" + (a.votos ? ` y ${plural(a.votos, "revisor", "revisores")}` : "") : `${a.votos} de ${voters.length} revisores coinciden`;
@@ -557,6 +561,7 @@ $("caso-btn").onclick = async () => {
     else s.skip(7, "sin fármacos en el caso");
 
     s.start(8);
+    ev = populationFilter(ev, raw);
     const deepArts = dr && dr.ok ? dr.table.flatMap(k => k.evidencia).filter((x, i, arr) => arr.findIndex(y => y.pmid === x.pmid) === i).slice(0, 3) : [];
     const forAI = [...ev.articles.filter(x => !deepArts.some(d => d.pmid === x.pmid)).slice(0, Math.min(8, settings.MAX_EVIDENCE_FOR_AI) - deepArts.length), ...deepArts];
     const kt = await keyTest(st.prueba_clave, ev.articles, wait(8));
@@ -577,7 +582,7 @@ $("caso-btn").onclick = async () => {
     s.done(10, r2.model);
 
     s.start(11);
-    const ctx = { caseText: di.text, calcs: [calcsAll, lab.text].filter(Boolean).join("\n\n"), memoText: memo, articles: forAI };
+    const ctx = { caseText: di.text, calcs: [calcsAll, lab.text].filter(Boolean).join("\n\n"), memoText: memo, articles: forAI, writer: r2.model };
     const rv = await reviewAnalysis(r2.content, ctx, wait(11));
     s.done(11, councilLine(rv));
 
@@ -601,7 +606,7 @@ $("caso-btn").onclick = async () => {
       <dt>Criterio paliativo</dt><dd>${st.paliativo?.activado ? "activado: " + esc(st.paliativo.motivo || "") + ". Conviene plantear en paralelo el plan de confort." : "no activado" + (st.paliativo?.motivo ? ": " + esc(st.paliativo.motivo) : "")}</dd>
       <dt>Consejo de revisión</dt><dd>${councilLine(rv)}</dd>
       <dt>Citas</dt><dd>${an.gate.used.length} verificadas contra PubMed${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}</dd>
-      <dt>Modelos</dt><dd>${esc(r2.model)} redactó${iv.ok ? "; " + esc(iv.model) + " dio las voces independientes" : ""}${(rv.panel || []).filter(x => x.ok).length ? "; revisaron " + esc(rv.panel.filter(x => x.ok).map(x => x.model).join(", ")) : ""}</dd></dl>`;
+      <dt>Modelos</dt><dd>${esc(r2.model)} redactó${(r2.fallbacks || []).length ? ` (antes no respondieron: ${esc(r2.fallbacks.map(f => f.split(":")[0] + " " + (f.match(/: (\d{3})/) || [])[1]).join("; "))})` : ""}${iv.ok ? "; " + esc(iv.model) + " dio las voces independientes" : ""}${(rv.panel || []).filter(x => x.ok).length ? "; revisaron " + esc(rv.panel.filter(x => x.ok).map(x => x.model).join(", ")) : ""}</dd></dl>`;
     const ktHTML = kt.ok ? `<h2>Prueba clave, calculada por la página</h2>
       <p>${esc(kt.prueba)} para ${esc(kt.entidad)}. Probabilidad pre-prueba ${kt.pre}% (${esc(kt.base || "estimación del caso")}). Sensibilidad ${kt.sens}% y especificidad ${kt.esp}% según PMID <a class="cite" href="https://pubmed.ncbi.nlm.nih.gov/${kt.article.pmid}/" target="_blank" rel="noopener">${kt.article.pmid}</a>${kt.poblacion ? ", medidas en " + esc(kt.poblacion) : ""}.</p>
       <p>Si sale positiva: <strong>${kt.res.postPos}%</strong>. Si sale negativa: <strong>${kt.res.postNeg}%</strong>. Razones de verosimilitud: LR+ ${kt.res.lrPos === Infinity ? "∞" : kt.res.lrPos}, LR− ${kt.res.lrNeg}.</p>
@@ -624,7 +629,7 @@ $("caso-btn").onclick = async () => {
     out.hidden = false;
     out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
       <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</strong></summary>
-      ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Descartados por no mencionar los términos clave: ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
+      ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Apartados por no mencionar los términos clave o por ser de otra población (embarazo, pediatría): ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
       ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
     $("caso-seguimiento").hidden = false; $("seg-resultado").hidden = true; $("seg-texto").value = "";
     out.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -656,10 +661,23 @@ const TRIGGERS = { T1: "ninguna hipótesis explica la mayoría de los hallazgos"
   T4: "afecta varios sistemas", T5: "poca evidencia para la hipótesis principal", T6: "falla de 2 o más tratamientos", T7: "sospecha de enfermedad rara", T8: "lo pidió el médico" };
 
 // Criterios de disparo: los que indica el modelo y los que comprueba la página.
+// Población equivocada: embarazo o pediatría cuando el caso no lo es. Se apartan, no se borran.
+function populationFilter(ev, text) {
+  const pregnant = /embaraz|gestaci|gestante|puerper|pregnan/i.test(text);
+  const age = +((text.match(/(\d{1,3})\s*años/i) || [])[1] || NaN);
+  const adult = !(age < 18) && !/\b(niñ[oa]|lactante|neonat|pedi[aá]tric|adolescente)/i.test(text);
+  const bad = a => { const t = (a.title || "").toLowerCase();
+    return (!pregnant && /gestational|pregnan|pregnancy|obstetric|preeclampsia|postpartum/.test(t)) || (adult && /\b(children|child|pediatric|paediatric|infant|neonat|adolescent)/.test(t)); };
+  const out = ev.articles.filter(bad);
+  if (!out.length) return ev;
+  return { ...ev, articles: ev.articles.filter(a => !bad(a)), offTopic: [...(ev.offTopic || []), ...out] };
+}
+
 function p2cTriggers(st, text, ev) {
   const fired = new Set((st.p2c || []).map(x => String(x).toUpperCase().match(/T\d/)?.[0]).filter(Boolean));
   if (/nadie sabe|sin diagn[oó]stico|no (?:le )?encuentran|investigaci[oó]n profunda|caso raro|enfermedad rara|odisea/i.test(text)) fired.add("T8");
   if (ev.articles.length < 3) fired.add("T5");
+  if ((st.residuo || []).filter(Boolean).length >= 2) fired.add("T1"); // 2 o más hallazgos que ninguna hipótesis explica
   return [...fired].filter(t => TRIGGERS[t]);
 }
 
@@ -1030,7 +1048,7 @@ function renderCalculators() {
     const d = e.target.closest("details.calc"); if (!d) return;
     const c = CALCULATORS.find(x => x.id === d.dataset.calc); const vals = {};
     d.querySelectorAll("[data-f]").forEach(el => { vals[el.dataset.f] = el.type === "checkbox" ? el.checked : String(el.value).replace(",", "."); });
-    const r = c.compute(vals); const o = $("out-" + c.id);
+    const r = runCalculator(c, vals); const o = $("out-" + c.id);
     if (r.error) { o.className = "calc-out err"; o.textContent = r.error; return; }
     o.className = "calc-out " + (r.level === "info" ? "" : r.level || "");
     o.innerHTML = `<p class="big">${esc(r.result)}</p>` + (r.detail?.length ? `<ul>${r.detail.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
@@ -1055,11 +1073,11 @@ $("aj-guardar").onclick = async () => {
 $("aj-probar").onclick = async () => {
   const h = await refreshStatus();
   const t = h.tasks || {};
-  const SRC = { groq: "Groq", gemini: "Gemini (Google)", mistral: "Mistral", openrouter: "OpenRouter", cloudflare: "IA de Cloudflare" };
+  const SRC = { groq: "Groq", gemini: "Gemini (Google)", mistral: "Mistral", openrouter: "OpenRouter", github: "GPT de GitHub Models", cloudflare: "IA de Cloudflare" };
   const have = new Set(Object.values(t).flat().map(x => String(x).split(" ")[0]));
   const conn = Object.keys(SRC).filter(k => have.has(k)).map(k => SRC[k]), miss = Object.keys(SRC).filter(k => !have.has(k)).map(k => SRC[k]);
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || k + " sin clave").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${parseFloat(h.version || 0) >= 1.8 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar Gemini, Mistral y la IA de Cloudflare."}`
+    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || k + " sin clave").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${parseFloat(h.version || 0) >= 1.9 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
 };
 $("aj-copiar").onclick = async () => {

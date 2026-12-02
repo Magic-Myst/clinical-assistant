@@ -117,7 +117,10 @@ export function parsePubmedXML(doc) {
     if (pubTypes.some(p => /preprint/i.test(p))) flags.push("preprint (N3)");
     if (lang === "spa") flags.push("en español");
 
-    const lv = classify(pubTypes);
+    let lv = classify(pubTypes);
+    // Una "revisión sistemática" sin búsqueda sistemática ni metaanálisis en el resumen se trata como revisión narrativa.
+    const absAll = title + " " + parts.map(p => p.text).join(" ");
+    if (lv.key === "ma" && !/systematic|meta-?analy|pooled|prisma|searched|databases|medline|embase|cochrane/i.test(absAll)) lv = LEVELS.find(l => l.key === "rev");
     out.push({
       pmid, title, journal, year, doi, pubTypes, retracted, flags,
       authors: authors.join(", ") + (nAuthors > 3 ? " et al." : ""),

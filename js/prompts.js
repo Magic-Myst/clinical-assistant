@@ -154,7 +154,7 @@ Un hallazgo que solo una lectura menciona es discordante. Valores de laboratorio
 
 // ---------- Revisor (P7 del skill): otro modelo, lista de verificación cerrada ----------
 export const VERIFY = `Eres un revisor de calidad clínica. Recibes el CASO ORIGINAL, los CÁLCULOS VERIFICADOS, el MEMO DE IMAGEN (si hay), la EVIDENCIA (resúmenes), los PROBLEMAS DETECTADOS POR LA PÁGINA y un ANÁLISIS escrito por otro modelo. Busca SOLO estos errores en el ANÁLISIS:
-1. dato_inventado: un resultado, estudio, antecedente o hecho del paciente que NO está en el caso ni en los cálculos ni en el memo.
+1. dato_inventado: un resultado, estudio, antecedente o hecho del paciente que NO está en el caso ni en los cálculos ni en el memo. NO son dato_inventado los diagnósticos diferenciales, las hipótesis, las pruebas que se proponen ni los datos que faltan: eso es razonamiento, no un dato del paciente.
 2. termino_incorrecto: un término médico con un significado equivocado (ej. llamar esteatorrea a la acolia, "Mallory-Weiss" a una obstrucción biliar).
 3. contradice_calculo: algo que contradice los CÁLCULOS VERIFICADOS.
 4. urgencia_sin_criterio: alerta o manejo de urgencia sin que los datos cumplan criterios.

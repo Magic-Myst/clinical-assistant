@@ -12,6 +12,7 @@
 //   GEMINI_API_KEY      (secreto, opcional) clave gratuita de https://aistudio.google.com/apikey
 //   MISTRAL_API_KEY     (secreto, opcional) clave gratuita de https://console.mistral.ai
 //   AI                  (enlace "Workers AI", opcional) IA incluida en Cloudflare, sin clave
+//   GITHUB_MODELS_TOKEN (secreto, opcional) token de GitHub con permiso "Models: read": GPT-4.1 gratis
 //   NCBI_API_KEY        (secreto, opcional) clave gratuita de NCBI: sube el límite de PubMed
 //   ALLOWED_ORIGIN      (texto, recomendado) ej. https://tu-usuario.github.io
 //   PROVIDERS           (texto, opcional) JSON {"main":[...],"verify":[...],"vision_a":[...],"vision_b":[...]}
@@ -28,19 +29,53 @@ const groq = (model, extra = {}) => ({ name: "groq", url: GROQ, key: "GROQ_API_K
 const or = model => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model, extra: {} });
 const gem = model => ({ name: "gemini", url: GEM, key: "GEMINI_API_KEY", model, extra: { reasoning_effort: "low" } });
 const mis = model => ({ name: "mistral", url: MIS, key: "MISTRAL_API_KEY", model, extra: {} });
+const GHM = "https://models.github.ai/inference/chat/completions";
+// GitHub Models: gratis pero con tope de ~8,000 tokens por consulta; maxChars evita gastar intentos que no caben.
+const ghm = model => ({ name: "github", url: GHM, key: "GITHUB_MODELS_TOKEN", model, extra: {}, maxChars: 26000 });
+// "free:patrón" = el primer modelo GRATUITO de OpenRouter cuyo nombre coincida (la lista se consulta sola cada 6 h).
+const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "free:" + pattern, extra: {} });
 const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
 const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_PROVIDERS = {
-  main: [groq("openai/gpt-oss-120b", { reasoning_effort: "low" }), gem("gemini-flash-latest"), mis("mistral-medium-latest"), or("openrouter/free"), cf(CF_LLAMA)],
-  // Consejo: cada revisor es de una familia distinta (Qwen, Google, Meta, Mistral, DeepSeek/GLM) y tiene respaldos.
-  verify: [groq("qwen/qwen3.8-27b"), or("qwen/qwen3-235b-a22b:free"), or("openrouter/free")],
-  council_b: [gem("gemini-flash-latest"), gem("gemini-3-flash-preview"), gem("gemini-flash-lite-latest"), or("google/gemma-3-27b-it:free")],
-  council_c: [groq("llama-3.3-70b-versatile"), cf(CF_LLAMA), or("meta-llama/llama-3.3-70b-instruct:free")],
-  council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), or("mistralai/mistral-small-3.2-24b-instruct:free")],
-  council_e: [or("deepseek/deepseek-chat-v3:free"), or("z-ai/glm-4.7-flash:free"), or("deepseek/deepseek-r1:free"), or("openrouter/free")],
+  main: [groq("openai/gpt-oss-120b", { reasoning_effort: "low" }), gem("gemini-flash-latest"), mis("mistral-medium-latest"), gem("gemini-flash-lite-latest"),
+    orf("deepseek|qwen3|gpt-oss|glm|kimi"), or("openrouter/free"), cf(CF_LLAMA)],
+  // Consejo: cada revisor es de una familia distinta y tiene respaldos.
+  verify: [groq("qwen/qwen3.8-27b"), orf("qwen"), or("openrouter/free")],                                     // Qwen (Alibaba)
+  council_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), gem("gemma-3-27b-it"), orf("gemma|gemini")], // Google
+  council_c: [groq("llama-3.3-70b-versatile"), orf("llama"), cf(CF_LLAMA)],                                    // Meta
+  council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), orf("mistral")],                        // Mistral
+  council_e: [orf("deepseek"), orf("glm|z-ai"), orf("kimi|moonshot|minimax"), or("openrouter/free")],          // DeepSeek / GLM
+  council_f: [ghm("openai/gpt-4.1"), ghm("openai/gpt-4o"), ghm("openai/gpt-4.1-mini")],                          // GPT (OpenAI)
   vision_a: [groq("qwen/qwen3.8-27b"), mis("mistral-medium-latest"), groq("meta-models/muse-spark-open")],
-  vision_b: [gem("gemini-flash-latest"), gem("gemini-3-flash-preview"), or("openrouter/free"), groq("meta-models/muse-spark-open")],
+  vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), ghm("openai/gpt-4.1"), or("openrouter/free")],
 };
+
+// Lista de modelos gratuitos de OpenRouter, consultada cada 6 horas (es pública, no gasta cuota).
+let FREE = { until: 0, ids: [] };
+export const _resetFreeCache = () => { FREE = { until: 0, ids: [] }; }; // solo para pruebas
+async function freeModels() {
+  if (Date.now() < FREE.until) return FREE.ids;
+  FREE.until = Date.now() + 10 * 60e3; // si la consulta falla, se reintenta en 10 minutos (no en cada llamada)
+  try {
+    const j = await (await fetch("https://openrouter.ai/api/v1/models")).json();
+    const ids = (j.data || []).filter(m => m.id.endsWith(":free") || (m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0))
+      .filter(m => m.id !== "openrouter/free" && (m.architecture?.output_modalities || ["text"]).includes("text"))
+      .sort((a, b) => (b.context_length || 0) - (a.context_length || 0)).map(m => m.id);
+    if (ids.length) FREE = { until: Date.now() + 6 * 3600e3, ids };
+  } catch { /* sin lista: se omiten los "free:" y queda openrouter/free */ }
+  return FREE.ids;
+}
+async function resolveFree(list) {
+  if (!list.some(p => p.model.startsWith("free:"))) return list;
+  const ids = await freeModels(), used = new Set(), out = [];
+  for (const p of list) {
+    if (!p.model.startsWith("free:")) { out.push(p); continue; }
+    const re = new RegExp(p.model.slice(5), "i");
+    const id = ids.find(x => re.test(x) && !used.has(x));
+    if (id) { used.add(id); out.push({ ...p, model: id }); }
+  }
+  return out;
+}
 function allProviders(env) {
   if (!env.PROVIDERS) return DEFAULT_PROVIDERS;
   try { const p = JSON.parse(env.PROVIDERS); return Array.isArray(p) ? { ...DEFAULT_PROVIDERS, main: p } : { ...DEFAULT_PROVIDERS, ...p }; }
@@ -122,7 +157,8 @@ async function callProvider(p, env, body) {
     const r = await fetch(p.url, {
       method: "POST", signal: ctl.signal,
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env[p.key]}`,
-        "HTTP-Referer": env.ALLOWED_ORIGIN || "https://github.io", "X-Title": "Asistente Clinico" },
+        "HTTP-Referer": env.ALLOWED_ORIGIN || "https://github.io", "X-Title": "Asistente Clinico",
+        ...(p.name === "github" ? { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } : {}) },
       body: JSON.stringify(body),
     });
     const text = await r.text();
@@ -149,7 +185,9 @@ async function handleChat(req, env, cors) {
   const task = tasksOf(env).includes(input.task) ? input.task : "main";
   const maxTokens = Math.min(MAX_OUTPUT_TOKENS, Math.max(200, +input.max_tokens || 2500));
 
-  const list = providers(env, task).filter(p => !(p.text && budget.images)); // los de solo texto no leen imágenes
+  const list = (await resolveFree(providers(env, task)))
+    .filter(p => !(p.text && budget.images))                  // los de solo texto no leen imágenes
+    .filter(p => !(p.maxChars && budget.text > p.maxChars));  // los de consulta corta no reciben textos largos
   if (!list.length) return json({ error: `No hay proveedor configurado para la tarea "${task}" (revise las claves GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY u OPENROUTER_API_KEY).` }, 503, cors);
 
   let minWait = null; const errors = [];
@@ -163,10 +201,10 @@ async function handleChat(req, env, cors) {
     const content = r.data?.choices?.[0]?.message?.content;
     if (r.status === 200 && content && content.trim()) {
       return json({ content: content.replace(/<think>[\s\S]*?<\/think>/g, "").trim(), provider: p.name, model: r.data.model || p.model,
-        finish_reason: r.data.choices[0].finish_reason || null, usage: r.data.usage || null, task }, 200, cors);
+        finish_reason: r.data.choices[0].finish_reason || null, usage: r.data.usage || null, task, fallbacks: errors }, 200, cors);
     }
     if (r.status === 429 && r.wait != null) minWait = minWait == null ? r.wait : Math.min(minWait, r.wait);
-    errors.push(`${p.name}: ${r.status}${r.data?.error?.message ? " " + String(r.data.error.message).slice(0, 120) : ""}`);
+    errors.push(`${p.name} ${p.model}: ${r.status}${r.data?.error?.message ? " " + String(r.data.error.message).slice(0, 100) : ""}`);
   }
   if (minWait != null || errors.every(e => / 429/.test(e))) {
     return json({ error: "Límite gratuito alcanzado por ahora.", retry_after: Math.ceil(minWait ?? 30), details: errors }, 429, cors);
@@ -195,8 +233,9 @@ export default {
     if (!safeEqual(req.headers.get("X-Access-Code") || "", env.ACCESS_CODE)) return json({ error: "Código de acceso incorrecto" }, 401, cors);
 
     if (path === "/api/health") {
-      const byTask = Object.fromEntries(tasksOf(env).map(t => [t, providers(env, t).map(p => `${p.name} (${p.model})`)]));
-      return json({ ok: true, version: "1.8", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      const byTask = {};
+      for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t))).map(p => `${p.name} (${p.model})`);
+      return json({ ok: true, version: "1.9", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

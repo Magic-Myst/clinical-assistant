@@ -5,8 +5,10 @@
 const yes = v => v === true || v === "si";
 const n = v => (v === "" || v === null || v === undefined || isNaN(+v)) ? NaN : +v;
 const need = (vals, ids) => ids.filter(id => isNaN(n(vals[id])));
-const r1 = x => Math.round(x * 10) / 10;
-const r2 = x => Math.round(x * 100) / 100;
+// Redondeo exacto: quita el ruido de punto flotante antes de redondear (99.74999999 → 99.75 → 99.8).
+const rd = (x, d) => Math.round(Number((x * 10 ** d).toPrecision(12))) / 10 ** d;
+const r1 = x => rd(x, 1);
+const r2 = x => rd(x, 2);
 const SEX = { id: "sexo", label: "Sexo", type: "select", options: [["M", "Hombre"], ["F", "Mujer"]] };
 const AGE = { id: "edad", label: "Edad", type: "number", unit: "años" };
 const num = (id, label, unit, extra = {}) => ({ id, label, type: "number", unit, ...extra });
@@ -17,6 +19,31 @@ function sumChecks(fields, vals) {
 }
 function missing(ids) { return { error: "Faltan datos: " + ids.join(", ") }; }
 
+// Rangos posibles por campo: atrapa errores de captura (talla en metros, plaquetas en unidades, glucosa en mmol/L).
+const RANGES = {
+  peso: [2, 400, "kg"], talla: [50, 250, "cm (p. ej. 170, no 1.70)"], cintura: [40, 250, "cm"], imc: [10, 100, "kg/m²"],
+  tg: [10, 10000, "mg/dL"], hdl: [5, 200, "mg/dL"], pas: [40, 300, "mmHg"], pad: [20, 200, "mmHg"],
+  glu: [20, 3000, "mg/dL (si la tiene en mmol/L, multiplique por 18)"], ins: [0.1, 1000, "µU/mL"], edad: [18, 120, "años (adultos)"],
+  cr: [0.1, 30, "mg/dL (si la tiene en µmol/L, divida entre 88.4)"], acr: [0, 30000, "mg/g"], ast: [1, 30000, "U/L"],
+  plt: [1, 2000, "×10³/µL (p. ej. 250, no 250000)"], bili: [0.1, 80, "mg/dL"], inr: [0.5, 20, ""], na: [100, 200, "mEq/L"], alb: [0.5, 7, "g/dL"],
+  pre: [0, 100, "%"], sens: [0, 100, "%"], esp: [0, 100, "%"], umbral_t: [0, 100, "%"], umbral_d: [0, 100, "%"],
+};
+export function outOfRange(calc, vals) {
+  const bad = [];
+  for (const f of calc.fields) {
+    if (f.type !== "number" || !(f.id in RANGES || f.id === "alt")) continue;
+    const x = n(vals[f.id]); if (isNaN(x)) continue;
+    const [lo, hi, u] = f.id === "alt" ? [1, 30000, "U/L"] : RANGES[f.id];
+    if (x < lo || x > hi) bad.push(`${f.label}: ${x} está fuera de lo posible (${lo} a ${hi} ${u})`);
+  }
+  return bad;
+}
+export function runCalculator(calc, vals) {
+  const bad = outOfRange(calc, vals);
+  if (bad.length) return { error: "Revise el dato: " + bad.join("; ") + "." };
+  return calc.compute(vals);
+}
+
 export const CALCULATORS = [
   // ---------------- Metabólico ----------------
   {
@@ -24,11 +51,11 @@ export const CALCULATORS = [
     fields: [num("peso", "Peso", "kg"), num("talla", "Talla", "cm"), num("cintura", "Cintura (opcional)", "cm")],
     compute(v) {
       const m = need(v, ["peso", "talla"]); if (m.length) return missing(m);
-      const imc = n(v.peso) / (n(v.talla) / 100) ** 2;
+      const imc = r1(n(v.peso) / (n(v.talla) / 100) ** 2); // se clasifica con el mismo valor que se muestra
       const cat = imc < 18.5 ? "bajo peso" : imc < 25 ? "normal" : imc < 30 ? "sobrepeso" : imc < 35 ? "obesidad grado I" : imc < 40 ? "obesidad grado II" : "obesidad grado III";
       const out = { result: `IMC ${r1(imc)} kg/m² — ${cat}`, level: imc >= 30 ? "alert" : imc >= 25 ? "warn" : "ok", detail: [] };
       if (!isNaN(n(v.cintura))) {
-        const ict = n(v.cintura) / n(v.talla);
+        const ict = r2(n(v.cintura) / n(v.talla));
         out.detail.push(`Índice cintura/talla ${r2(ict)} — ${ict >= 0.5 ? "≥0.5: adiposidad central aumentada" : "<0.5"}`);
       }
       return out;
@@ -47,7 +74,8 @@ export const CALCULATORS = [
       c(isNaN(n(v.cintura)) ? null : n(v.cintura) >= (hombre ? 90 : 80), `cintura ≥${hombre ? 90 : 80} cm`, ["cintura"]);
       c(yes(v.tg_tx) ? true : isNaN(n(v.tg)) ? null : n(v.tg) >= 150, "triglicéridos ≥150 mg/dL o tratamiento", ["tg"]);
       c(yes(v.hdl_tx) ? true : isNaN(n(v.hdl)) ? null : n(v.hdl) < (hombre ? 40 : 50), `HDL <${hombre ? 40 : 50} mg/dL o tratamiento`, ["hdl"]);
-      c(yes(v.pa_tx) ? true : (isNaN(n(v.pas)) && isNaN(n(v.pad))) ? null : (n(v.pas) >= 130 || n(v.pad) >= 85), "PA ≥130/85 o tratamiento", ["pas/pad"]);
+      const paAlta = n(v.pas) >= 130 || n(v.pad) >= 85, paFalta = isNaN(n(v.pas)) || isNaN(n(v.pad));
+      c(yes(v.pa_tx) || paAlta ? true : paFalta ? null : false, "PA ≥130/85 o tratamiento", [isNaN(n(v.pas)) ? "pas" : "pad"]);
       c(yes(v.glu_tx) ? true : isNaN(n(v.glu)) ? null : n(v.glu) >= 100, "glucosa en ayuno ≥100 mg/dL o tratamiento", ["glu"]);
       const k = crit.length;
       const res = k >= 3 ? `CUMPLE criterios (${k} de 5)` : faltan.length && k + faltan.length >= 3 ? `${k} de 5 — incompleto: faltan ${faltan.join(", ")}` : `No cumple (${k} de 5)`;
@@ -102,14 +130,14 @@ export const CALCULATORS = [
     compute(v) {
       const m = need(v, ["edad", "cr"]); if (m.length) return missing(m);
       const f = v.sexo === "F", k = f ? 0.7 : 0.9, a = f ? -0.241 : -0.302, s = n(v.cr) / k;
-      const g = 142 * Math.min(s, 1) ** a * Math.max(s, 1) ** -1.2 * 0.9938 ** n(v.edad) * (f ? 1.012 : 1);
+      const g = rd(142 * Math.min(s, 1) ** a * Math.max(s, 1) ** -1.2 * 0.9938 ** n(v.edad) * (f ? 1.012 : 1), 0);
       const G = g >= 90 ? "G1" : g >= 60 ? "G2" : g >= 45 ? "G3a" : g >= 30 ? "G3b" : g >= 15 ? "G4" : "G5";
       const det = [`Categoría ${G}`];
       let A = "";
       if (!isNaN(n(v.acr))) { A = n(v.acr) < 30 ? "A1" : n(v.acr) <= 300 ? "A2" : "A3"; det.push(`Albuminuria ${A}`); }
       det.push("La categoría de ERC requiere ≥3 meses de alteración; un valor aislado no la establece.");
       const lvl = g < 30 || A === "A3" ? "alert" : g < 60 || A === "A2" ? "warn" : "ok";
-      return { result: `TFGe ${Math.round(g)} mL/min/1.73 m² — ${G}${A ? " " + A : ""}`, level: lvl, detail: det };
+      return { result: `TFGe ${g} mL/min/1.73 m² — ${G}${A ? " " + A : ""}`, level: lvl, detail: det };
     },
     ref: "Inker LA et al. N Engl J Med 2021;385:1737 (ecuación sin raza). Categorías KDIGO 2024.",
   },
@@ -118,12 +146,12 @@ export const CALCULATORS = [
     fields: [AGE, num("ast", "AST", "U/L"), num("alt", "ALT", "U/L"), num("plt", "Plaquetas", "×10³/µL")],
     compute(v) {
       const m = need(v, ["edad", "ast", "alt", "plt"]); if (m.length) return missing(m);
-      const f = n(v.edad) * n(v.ast) / (n(v.plt) * Math.sqrt(n(v.alt)));
+      const f = r2(n(v.edad) * n(v.ast) / (n(v.plt) * Math.sqrt(n(v.alt))));
       const low = n(v.edad) >= 65 ? 2.0 : 1.3;
       const [txt, lvl] = f < low ? ["riesgo bajo de fibrosis avanzada", "ok"] : f > 2.67 ? ["riesgo alto de fibrosis avanzada", "alert"] : ["indeterminado: considerar elastografía", "warn"];
       const det = [`Puntos de corte: <${low} bajo${n(v.edad) >= 65 ? " (≥65 años)" : ""} · >2.67 alto.`];
       if (n(v.edad) < 35) det.push("Menos validado en menores de 35 años.");
-      return { result: `FIB-4 ${r2(f)} — ${txt}`, level: lvl, detail: det };
+      return { result: `FIB-4 ${f} — ${txt}`, level: lvl, detail: det };
     },
     ref: "Sterling RK et al. Hepatology 2006;43:1317. Corte ≥65 años: McPherson S et al. Am J Gastroenterol 2017;112:740.",
   },

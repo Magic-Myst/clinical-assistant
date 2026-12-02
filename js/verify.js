@@ -63,7 +63,13 @@ export function applyFixes(text, fixes) {
     const pos = findLoose(out, f.cita);
     if (pos === -1) { notFound.push(f); continue; }
     const rep = (f.reemplazo || "").trim();
-    out = out.slice(0, pos.start) + (rep ? `⟦FIX⟧${rep}⟦/FIX⟧` : "⟦DEL⟧") + out.slice(pos.end);
+    let after = out.slice(pos.end);
+    // Si el reemplazo ya incluye el texto que sigue a la cita, no se repite ("…diagnóstico. para avanzar en el diagnóstico.")
+    for (let k = Math.min(rep.length, after.length, 200); k >= 6; k--) {
+      const tail = norm(rep.slice(rep.length - k)), head = norm(after.slice(0, k));
+      if (tail && tail === head) { after = after.slice(k); break; }
+    }
+    out = out.slice(0, pos.start) + (rep ? `⟦FIX⟧${rep}⟦/FIX⟧` : "⟦DEL⟧") + after;
     applied.push(f);
   }
   return { text: out, applied, notFound };
@@ -115,4 +121,34 @@ export function statGate(md, sourceText) {
     }
   }
   return issues.filter((x, i, arr) => arr.findIndex(y => y.cita === x.cita) === i);
+}
+
+// "Dato inventado" solo aplica a hechos del paciente. En el diagnóstico diferencial (## 3), el plan (## 6) y los datos
+// que faltan (## 8) lo que aparece son hipótesis y pruebas propuestas: eso es razonamiento, no un dato del paciente.
+// En la auditoría del marco (## 2) solo cuenta si la cita trae un número o afirma un hallazgo.
+const ASSERTS = /\b(presenta|present[oó]|tiene|ten[ií]a|refiere|report[oó]|reporta|mostr[oó]|muestra|se encontr[oó]|con antecedente|antecedente de|normal|elevad|disminuid|positiv|negativ|confirmad|document|diagnosticad[oa]|cursa con|evidencia de)/i;
+export function isPatientClaim(p, analysis = "") {
+  if (!p || !/dato_inventado|dato que no/i.test(p.tipo || "")) return true;
+  const pos = analysis ? findLoose(analysis, p.cita) : -1;
+  if (pos === -1) return true;
+  const before = analysis.slice(0, pos.start);
+  const heads = [...before.matchAll(/^#{1,3}\s*(\d+)\b/gm)];
+  const sec = heads.length ? +heads[heads.length - 1][1] : 0;
+  if ([6, 8].includes(sec)) return false;
+  const claimLike = /\d/.test(p.cita) || ASSERTS.test(p.cita);
+  if (sec === 3) {
+    // En la tabla del diferencial: la entidad (1.ª columna) y la prueba discriminante (4.ª) son propuestas;
+    // "A favor" y "En contra" son datos del paciente y sí se revisan.
+    const lineStart = before.lastIndexOf("\n") + 1, lineEnd = analysis.indexOf("\n", pos.start);
+    const line = analysis.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+    if (line.includes("|")) {
+      const cells = line.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|");
+      let acc = lineStart + (line.match(/^\s*\|/) || [""])[0].length, col = -1;
+      for (let i = 0; i < cells.length; i++) { if (pos.start >= acc && pos.start <= acc + cells[i].length) { col = i; break; } acc += cells[i].length + 1; }
+      return !(col === 0 || col === 3);
+    }
+    return claimLike;
+  }
+  if (sec === 2) return claimLike;
+  return true;
 }

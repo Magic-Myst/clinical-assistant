@@ -10,7 +10,8 @@ function grab(text, names, extra = String.raw`(?:\s+(?:en\s+ayuno|s[eé]rica|s[e
   const m = text.match(re);
   return m ? parseFloat(m[1].replace(",", ".")) : NaN;
 }
-const r1 = x => Math.round(x * 10) / 10;
+const rd = (x, d) => Math.round(Number((x * 10 ** d).toPrecision(12))) / 10 ** d; // redondeo sin ruido de punto flotante
+const r1 = x => rd(x, 1);
 
 export function extractLabs(text) {
   const t = text.replace(/ /g, " ");
@@ -42,12 +43,12 @@ export function verifiedCalcs(text) {
   if (ok(L.glu)) {
     out.push(`Glucosa ${L.glu} mg/dL = ${r1(L.glu / 18)} mmol/L.`);
     out.push(L.glu >= 600
-      ? `Cumple el criterio de glucosa para estado hiperosmolar (≥600 mg/dL); falta confirmar osmolaridad efectiva ≥320.`
+      ? `Cumple el criterio de glucosa para estado hiperosmolar (≥600 mg/dL); falta confirmar osmolaridad efectiva >300 o total >320 mOsm/kg (consenso ADA/EASD/JBDS 2024).`
       : `NO cumple el criterio de glucosa para estado hiperosmolar hiperglucémico (requiere ≥600 mg/dL = 33.3 mmol/L).`);
     if (ok(L.na)) {
       const eff = 2 * L.na + L.glu / 18;
-      out.push(`Osmolaridad efectiva = 2×Na + glucosa/18 = ${r1(eff)} mOsm/kg${eff >= 320 ? " (≥320)" : " (<320)"}.`);
-      if (ok(bun)) out.push(`Osmolaridad total = 2×Na + glucosa/18 + BUN/2.8 = ${r1(eff + bun / 2.8)} mOsm/kg.`);
+      out.push(`Osmolaridad efectiva = 2×Na + glucosa/18 = ${r1(eff)} mOsm/kg (${r1(eff) > 300 ? ">300: cumple" : "≤300: no cumple"} el criterio de hiperosmolaridad del consenso 2024).`);
+      if (ok(bun)) out.push(`Osmolaridad total = 2×Na + glucosa/18 + BUN/2.8 = ${r1(eff + bun / 2.8)} mOsm/kg (${r1(eff + bun / 2.8) > 320 ? ">320" : "≤320"}).`);
       out.push(`Sodio corregido por glucosa (factor 1.6) = ${r1(L.na + 1.6 * (L.glu - 100) / 100)} mEq/L.`);
     }
   }
@@ -55,14 +56,14 @@ export function verifiedCalcs(text) {
     out.push(`Creatinina ${L.cr} mg/dL = ${Math.round(L.cr * 88.4)} µmol/L.`);
     if (ok(L.age) && L.sex) {
       const f = L.sex === "F", k = f ? 0.7 : 0.9, a = f ? -0.241 : -0.302, s = L.cr / k;
-      const g = 142 * Math.min(s, 1) ** a * Math.max(s, 1) ** -1.2 * 0.9938 ** L.age * (f ? 1.012 : 1);
-      out.push(`TFGe CKD-EPI 2021 = ${Math.round(g)} mL/min/1.73 m² (${f ? "mujer" : "hombre"}, ${L.age} años)${g < 30 ? ": metformina contraindicada por debajo de 30 (verificar en IPP)" : g < 45 ? ": revisar dosis de metformina (verificar en IPP)" : ""}.`);
+      const g = rd(142 * Math.min(s, 1) ** a * Math.max(s, 1) ** -1.2 * 0.9938 ** L.age * (f ? 1.012 : 1), 0);
+      out.push(`TFGe CKD-EPI 2021 = ${g} mL/min/1.73 m² (${f ? "mujer" : "hombre"}, ${L.age} años)${g < 30 ? ": metformina contraindicada por debajo de 30 (verificar en IPP)" : g < 45 ? ": revisar dosis de metformina (verificar en IPP)" : ""}.`);
     }
   }
   if (ok(L.age) && ok(L.ast) && ok(L.alt) && ok(L.plt)) {
     const plt = L.plt > 1000 ? L.plt / 1000 : L.plt;
-    const f = L.age * L.ast / (plt * Math.sqrt(L.alt)); const low = L.age >= 65 ? 2.0 : 1.3;
-    out.push(`FIB-4 = ${Math.round(f * 100) / 100} (${f < low ? "bajo" : f > 2.67 ? "alto" : "indeterminado"}; cortes <${low} / >2.67).`);
+    const f = rd(L.age * L.ast / (plt * Math.sqrt(L.alt)), 2); const low = L.age >= 65 ? 2.0 : 1.3;
+    out.push(`FIB-4 = ${f} (${f < low ? "bajo" : f > 2.67 ? "alto" : "indeterminado"}; cortes <${low} / >2.67).`);
   } else if (ok(L.ast) || ok(L.alt)) {
     out.push(`FIB-4 no calculable: faltan ${["edad", "AST", "ALT", "plaquetas"].filter((_, i) => !ok([L.age, L.ast, L.alt, L.plt][i])).join(", ")}.`);
   }
@@ -83,8 +84,8 @@ export function bayes(prePct, sensPct, espPct) {
   if (!(p > 0 && p < 1 && se > 0 && se <= 1 && sp > 0 && sp <= 1)) return null;
   const lrp = sp === 1 ? Infinity : se / (1 - sp), lrn = (1 - se) / sp;
   const post = lr => { if (lr === Infinity) return 1; const o = p / (1 - p) * lr; return o / (1 + o); };
-  const r1 = x => Math.round(x * 1000) / 10;
-  return { lrPos: lrp === Infinity ? Infinity : Math.round(lrp * 100) / 100, lrNeg: Math.round(lrn * 100) / 100, postPos: r1(post(lrp)), postNeg: r1(post(lrn)) };
+  const pc = x => rd(x * 100, 1);
+  return { lrPos: lrp === Infinity ? Infinity : rd(lrp, 2), lrNeg: rd(lrn, 2), postPos: pc(post(lrp)), postNeg: pc(post(lrn)) };
 }
 
 // ---------- Tendencias del propio paciente (el paciente es su mejor control) ----------
@@ -113,14 +114,17 @@ export function extractTrends(text) {
 }
 export function trendLines(text) {
   const r1 = x => Math.round(x * 100) / 100;
-  return extractTrends(text).map(t => `${t.name}: ${t.prev}${t.unit} hace ${r1(t.months)} meses → ${t.cur}${t.unit} ahora: cambio ${t.delta > 0 ? "+" : ""}${r1(t.delta)} (${t.pct > 0 ? "+" : ""}${Math.round(t.pct)}%)${t.perMonth !== null ? `, ≈${t.perMonth > 0 ? "+" : ""}${r1(t.perMonth)} por mes` : ""}. Una tendencia sostenida es señal aunque el valor siga en rango.`);
+  return extractTrends(text).map(t => `${t.name}: ${t.prev}${t.unit} hace ${r1(t.months)} meses → ${t.cur}${t.unit} ahora: cambio ${t.delta > 0 ? "+" : ""}${r1(t.delta)} (${t.pct > 0 ? "+" : ""}${Math.round(t.pct)}%)${t.perMonth !== null ? `, ≈${t.perMonth > 0 ? "+" : ""}${r1(t.perMonth)} por mes` : ""}.`);
 }
 
 // ---------- GRADE preliminar por código (ayuda al revisor, no veredicto) ----------
 export function gradeAssess(a) {
-  const start = a.level === "ma" || a.level === "eca" ? 4 : a.level === "obs" || a.level === "ensayo" ? 2 : a.level === "guia" ? null : 1;
-  if (start === null) return { start: null, flags: [], final: null };
   const t = `${a.title} ${a.abstract}`.toLowerCase(); const flags = [];
+  // Una revisión sistemática parte de "alta" solo si agrupa ensayos aleatorizados; si no, de "baja".
+  const maOfRcts = /randomi[sz]ed|\brcts?\b|controlled trials/.test(t);
+  const start = a.level === "eca" || (a.level === "ma" && maOfRcts) ? 4 : a.level === "ma" || a.level === "obs" || a.level === "ensayo" ? 2 : a.level === "guia" ? null : 1;
+  if (start === null) return { start: null, flags: [], final: null };
+  if (a.level === "ma" && !maOfRcts) flags.push("no dice que agrupe ensayos aleatorizados");
   const n = [...t.matchAll(/\b(?:n\s*=\s*|total of\s+|included\s+|enrolled\s+)(\d{1,3}(?:,\d{3})*|\d+)\s*(?:patients|participants|subjects|adults|individuals)?/g)].map(x => +x[1].replace(/,/g, ""));
   if (n.length && Math.max(...n) < 100 && a.level !== "ma") flags.push(`muestra pequeña (n=${Math.max(...n)})`);
   const fu = t.match(/(\d+)\s*(?:-|\s)?(weeks?|months?)\s+(?:of\s+)?(?:follow-up|treatment|intervention)/);
@@ -131,7 +135,7 @@ export function gradeAssess(a) {
   if (/\bopen[- ]label\b/.test(t) && a.level === "eca") flags.push("abierto (sin cegamiento)");
   if (/\bheterogeneity\b.*\bi(?:2|²)\s*=?\s*(?:[5-9]\d)/.test(t)) flags.push("heterogeneidad alta (I² ≥50%)");
   if (/surrogate|biomarker/.test(t) && !/mortality|death|cardiovascular events|hospitali/.test(t)) flags.push("solo desenlaces sustitutos");
-  const down = Math.min(2, flags.length);
+  const down = Math.min(2, flags.filter(f => !/no dice que agrupe/.test(f)).length);
   const final = Math.max(1, start - down);
   return { start, flags, final };
 }

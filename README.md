@@ -13,6 +13,16 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 2.1: calculadoras validadas y consejo más confiable
+- **Calculadoras validadas contra una implementación independiente**, con valores publicados, límites de categoría y 500,000 casos al azar por calculadora. Se corrigió: la categoría ahora coincide siempre con el número mostrado (IMC 24.96 se muestra 25.0 y es sobrepeso; TFGe que redondea a 60 es G2), redondeo exacto sin errores de punto flotante, rechazo de datos imposibles (talla en metros, plaquetas en unidades, creatinina en µmol/L, glucosa en mmol/L) y presión arterial incompleta en síndrome metabólico.
+- **Estado hiperosmolar con el criterio del consenso ADA/EASD/JBDS 2024:** osmolaridad efectiva >300 o total >320 mOsm/kg.
+- **GPT gratuito** como sexto revisor, vía GitHub Models (token de GitHub).
+- **Modelos gratuitos de OpenRouter que se actualizan solos:** el Worker consulta cada 6 horas cuáles siguen gratis y elige uno de la familia correcta.
+- **Consejo:** un modelo ya no revisa su propio texto; los diagnósticos propuestos, pruebas sugeridas y datos pendientes ya no se marcan como "dato inventado"; una corrección ya no duplica texto.
+- **Evidencia:** se apartan artículos de embarazo o pediatría cuando el caso no lo es; una revisión sin búsqueda sistemática deja de contarse como metaanálisis; GRADE de una revisión sistemática parte de "alta" solo si agrupa ensayos aleatorizados.
+- **Investigación profunda** se activa también cuando 2 o más hallazgos quedan sin explicar.
+- La ficha dice qué modelos fallaron antes del que redactó.
+
 ### Novedades de la versión 2.0: más fuentes gratuitas de IA
 - **Cinco revisores de cinco familias:** Qwen, Gemini (Google), Llama (Meta), Mistral y DeepSeek/GLM. Cada uno tiene respaldos, de modo que si uno se satura el consejo no se queda corto.
 - **Gemini y Mistral** se suman con claves gratuitas; Gemini también lee imágenes. **La IA incluida en Cloudflare** queda como último respaldo, sin clave.
@@ -105,6 +115,7 @@ Se necesitan 3 cuentas: **Groq** (la IA), **Cloudflare** (guarda las claves) y *
 - **OpenRouter** (respaldo cuando Groq está saturado): cree una cuenta en <https://openrouter.ai> y luego vaya a **Keys → Create key**. Los modelos gratuitos de OpenRouter pueden pasar por proveedores que guardan las consultas. Por eso la página quita los identificadores antes de enviar el texto. Si prefiere no usarlo, omita esta clave.
 - **Gemini de Google** (revisor del consejo y segundo lector de imágenes, gratis y sin tarjeta): entre a <https://aistudio.google.com/apikey> con una cuenta de Google y dé clic en **Create API key**.
 - **Mistral** (revisor del consejo, gratis y sin tarjeta; pide verificar un teléfono): cree una cuenta en <https://console.mistral.ai>, active el plan gratuito y vaya a **API Keys → Create new key**. En el plan gratuito Mistral puede usar las consultas para entrenar; en **Admin → Privacy** puede desactivarlo.
+- **GPT gratuito por GitHub Models** (revisor 6): en GitHub, **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**; en **Permissions → Account permissions → Models** elija **Read-only**. Guárdelo en Cloudflare como `GITHUB_MODELS_TOKEN`.
 - **IA de Cloudflare** (respaldo sin clave, 10,000 "neuronas" diarias): en el Worker, **Settings → Bindings → Add → Workers AI**, con el nombre `AI`.
 - **NCBI** (sube el límite de PubMed de 3 a 10 consultas por segundo): en <https://www.ncbi.nlm.nih.gov/account/>, entre a **Account settings → API Key Management → Create**.
 
@@ -121,6 +132,7 @@ Se necesitan 3 cuentas: **Groq** (la IA), **Cloudflare** (guarda las claves) y *
 | `OPENROUTER_API_KEY` | (opcional) |
 | `GEMINI_API_KEY` | (opcional, recomendado) |
 | `MISTRAL_API_KEY` | (opcional, recomendado) |
+| `GITHUB_MODELS_TOKEN` | (opcional, recomendado) |
 | `NCBI_API_KEY` | (opcional) |
 | `ALLOWED_ORIGIN` | La dirección de la página del paso 4, p. ej. `https://su-usuario.github.io` (sin nada después de `.io`) |
 

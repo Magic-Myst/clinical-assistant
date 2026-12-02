@@ -1,12 +1,13 @@
 // Pruebas de la lógica (sin navegador). Uso: node tests/run.mjs
 // Requiere: npm i @xmldom/xmldom (solo para probar el lector de PubMed)
 import assert from "node:assert/strict";
+import { isPatientClaim } from "../js/verify.js";
 import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor } from "../js/sources.js";
-import worker, { parseWait } from "../worker/worker.js";
+import worker, { parseWait, _resetFreeCache } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
 import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess } from "../js/labs.js";
 import { codeChecks, applyFixes, findLoose, numberGate, quoteGate, statGate } from "../js/verify.js";
@@ -84,7 +85,7 @@ await t("Lee XML de PubMed, excluye retractados y marca erratas", async () => {
 console.log("Cálculos verificados");
 const EJ = `Mujer de 63 años, internada por descontrol glucémico. Laboratorios: glucosa 342 mg/dL, HbA1c 11.8% (hace 8 meses 7.4%), Cr 0.9 mg/dL, TG 280, HDL 38, ALT 52, AST 41, FA 310. Na 134, K 4.1, BUN 22, plaquetas 210.`;
 await t("Extrae valores actuales, no los previos", () => { const L = extractLabs(EJ); assert.equal(L.glu, 342); assert.equal(L.hba1c, 11.8); assert.equal(L.cr, 0.9); assert.equal(L.sex, "F"); assert.equal(L.age, 63); assert.equal(L.na, 134); });
-await t("342 mg/dL NO cumple criterio de EHH y calcula osmolaridad", () => { const c = verifiedCalcs(EJ).join(" "); assert.match(c, /342 mg\/dL = 19 mmol\/L/); assert.match(c, /NO cumple el criterio de glucosa para estado hiperosmolar/); assert.match(c, /Osmolaridad efectiva = .* = 287 mOsm\/kg \(<320\)/); });
+await t("342 mg/dL NO cumple criterio de EHH y calcula osmolaridad", () => { const c = verifiedCalcs(EJ).join(" "); assert.match(c, /342 mg\/dL = 19 mmol\/L/); assert.match(c, /NO cumple el criterio de glucosa para estado hiperosmolar/); assert.match(c, /Osmolaridad efectiva = .* = 287 mOsm\/kg \(≤300: no cumple/); });
 await t("TFGe y FIB-4 desde el texto", () => { const c = verifiedCalcs(EJ).join(" "); assert.match(c, /TFGe CKD-EPI 2021 = \d+/); assert.match(c, /FIB-4 = /); });
 await t("Glucosa 720 sí cumple criterio de glucosa", () => assert.match(verifiedCalcs("glucosa 720 mg/dL, sodio 140").join(" "), /Cumple el criterio de glucosa/));
 
@@ -132,6 +133,7 @@ await t("'Descartado:' vacío o 'ninguna se descarta' no es error", () => {
 await t("Bayes de la prueba clave", () => { const r = bayes(25, 79, 82); assert.equal(r.postPos, 59.4); assert.equal(r.postNeg, 7.9); assert.equal(bayes(0, 90, 90), null); });
 
 console.log("Worker");
+globalThis.fetch = async () => new Response("{}", { status: 500 }); await worker.fetch(new Request("https://w.dev/api/health", { headers: { "X-Access-Code": "abc123" } }), { ACCESS_CODE: "abc123", OPENROUTER_API_KEY: "o" }); // lista de gratuitos vacía en caché
 const env = { ACCESS_CODE: "abc123", GROQ_API_KEY: "g", OPENROUTER_API_KEY: "o", ALLOWED_ORIGIN: "https://doc.github.io" };
 const req = (path, opts = {}) => new Request("https://w.dev" + path, { ...opts, headers: { Origin: "https://doc.github.io", "X-Access-Code": "abc123", "Content-Type": "application/json", ...(opts.headers || {}) } });
 const body = JSON.stringify({ messages: [{ role: "system", content: "s" }, { role: "user", content: "u" }], json: true });
@@ -298,7 +300,7 @@ console.log("Versión 1.7 (consejo)");
 await t("El Worker tiene revisores de otras familias distintas al redactor", async () => {
   const models = []; globalThis.fetch = async (u, o) => { models.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
   for (const task of ["council_b", "council_c", "council_d"]) {
-    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), env)).json();
+    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G", MISTRAL_API_KEY: "M" })).json();
     assert.equal(j.task, task);
   }
   assert.ok(models.every(m => m !== "openai/gpt-oss-120b")); assert.equal(new Set(models).size, 3);
@@ -307,12 +309,15 @@ await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () =
   globalThis.fetch = async (u, o) => new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "ok" } }] }), { status: 200 });
   const env2 = { ...env, MISTRAL_KEY: "m", PROVIDERS: JSON.stringify({ council_e: [{ name: "mistral", url: "https://api.mistral.ai/v1/chat/completions", key: "MISTRAL_KEY", model: "mistral-small-latest", extra: {} }] }) };
   const h = await (await worker.fetch(req("/api/health"), env2)).json();
-  assert.ok(h.tasks.council_e.length === 1 && h.tasks.council_d.length >= 1);
+  assert.ok(h.tasks.council_e.length === 1 && h.tasks.council_c.length >= 1);
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env2)).json();
   assert.equal(j.model, "mistral-small-latest");
 });
 await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", async () => {
-  let n = 0; globalThis.fetch = async (u, o) => { n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
+  _resetFreeCache(); let n = 0;
+  globalThis.fetch = async (u, o) => {
+    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [{ id: "deepseek/a:free", pricing: { prompt: "0", completion: "0" } }, { id: "z-ai/glm-b:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
+    n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env)).json();
   assert.equal(j.content, "ok"); assert.equal(n, 2);
 });
@@ -327,6 +332,56 @@ await t("Monarch: prueba las dos formas de la dirección", async () => {
   const src = createSources({ parseXML: null, getText: async url => { urls.push(url); if (urls.length === 1) throw new Error("404"); return JSON.stringify({ items: [{ subject: { id: "MONDO:1", name: "X" }, score: 3 }] }); } });
   const m = await src.monarchCandidates(["HP:1", "HP:2"]); assert.ok(m.ok); assert.equal(urls.length, 2);
   assert.match(urls[0], /semsim\/search\/HP%3A1%2CHP%3A2\/Human%20Diseases/); assert.match(urls[1], /termset=/);
+});
+
+console.log("Versión 2.1");
+await t("Worker: elige solo modelos que hoy son gratis en OpenRouter, por familia", async () => {
+  const sent = []; _resetFreeCache();
+  globalThis.fetch = async (u, o) => {
+    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [
+      { id: "deepseek/deepseek-v4-flash:free", context_length: 160000, pricing: { prompt: "0", completion: "0" } },
+      { id: "deepseek/deepseek-chat-v3", context_length: 160000, pricing: { prompt: "0.0000003", completion: "0.000001" } },
+      { id: "z-ai/glm-5-air:free", context_length: 128000, pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
+    sent.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 });
+  };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "u" }] }) }), env)).json();
+  assert.equal(sent[0], "deepseek/deepseek-v4-flash:free"); assert.equal(j.model || sent[0], "deepseek/deepseek-v4-flash:free");
+  const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(h.tasks.council_e.some(x => /glm-5-air:free/.test(x))); assert.ok(!h.tasks.council_e.some(x => /chat-v3\)/.test(x)));
+});
+await t("Worker: GPT de GitHub Models solo recibe consultas cortas", async () => {
+  const urls = []; globalThis.fetch = async u => { urls.push(String(u)); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  const e2 = { ...env, GITHUB_MODELS_TOKEN: "ghp" };
+  await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x".repeat(20000) }] }) }), e2);
+  assert.match(urls.at(-1), /models\.github\.ai/);
+  const r = await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x".repeat(30000) }] }) }), e2);
+  assert.equal(r.status, 503); // no hay otro proveedor para esa tarea: no se gasta un intento que no cabe
+});
+await t("Worker: informa qué proveedores fallaron antes", async () => {
+  globalThis.fetch = async u => String(u).includes("groq") ? new Response(JSON.stringify({ error: { message: "Request too large" } }), { status: 413 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body }), { ...env, GEMINI_API_KEY: "G" })).json();
+  assert.equal(j.provider, "gemini"); assert.match(j.fallbacks[0], /^groq .*: 413/);
+});
+await t("Consejo: un diagnóstico o prueba propuestos no son 'dato inventado'; un hallazgo sí", () => {
+  const an = "## 1. Resumen\nPresenta pérdida de peso, colestasis y lactato normal.\n## 2. Auditoría\nconsiderar tumor ampular\n## 3. Diagnóstico diferencial\n| Adenocarcinoma de páncreas | ictericia de 2 semanas | lipasa normal | TC trifásica | Moderada |\n## 6. Plan\nSolicitar ecografía/TC abdominal\n## 8. Datos que faltan\nMedición de IgG4 sérica";
+  const D = cita => ({ tipo: "dato_inventado", cita });
+  assert.equal(isPatientClaim(D("Adenocarcinoma de páncreas"), an), false);
+  assert.equal(isPatientClaim(D("ecografía/TC abdominal"), an), false);
+  assert.equal(isPatientClaim(D("Medición de IgG4 sérica"), an), false);
+  assert.equal(isPatientClaim(D("tumor ampular"), an), false);
+  assert.equal(isPatientClaim(D("TC trifásica"), an), false);
+  assert.equal(isPatientClaim(D("ictericia de 2 semanas"), an), true); // "A favor" sí es dato del paciente
+  assert.equal(isPatientClaim(D("pérdida de peso, colestasis"), an), true);
+  assert.equal(isPatientClaim(D("lactato normal"), an), true);
+  assert.equal(isPatientClaim({ tipo: "recomendacion_debil", cita: "Solicitar ecografía/TC abdominal" }, an), true);
+});
+await t("Corrección: no repite el texto que ya sigue a la cita", () => {
+  const txt = "Centinela: La pendiente de resultados es crucial para avanzar en el diagnóstico. Fin.";
+  const r = applyFixes(txt, [{ cita: "La pendiente de resultados es crucial", reemplazo: "Es crucial solicitar los resultados para avanzar en el diagnóstico." }]);
+  assert.equal((r.text.match(/para avanzar en el diagnóstico/g) || []).length, 1, r.text);
+});
+await t("GRADE: revisión sistemática sin ensayos aleatorizados parte de baja", () => {
+  assert.equal(gradeAssess({ level: "ma", title: "Meta-analysis of cohort studies", abstract: "We searched PubMed for observational cohorts" }).start, 2);
+  assert.equal(gradeAssess({ level: "ma", title: "Systematic review", abstract: "Twenty-one RCTs were included" }).start, 4);
 });
 
 console.log("Sintaxis");
@@ -345,4 +400,6 @@ await t("Instrucciones del análisis de caso caben en el límite gratuito", () =
 });
 
 console.log(`\n${pass} correctas, ${fail} fallidas`);
-process.exit(fail ? 1 : 0);
+if (fail) process.exit(1);
+console.log("\n=== Validación independiente de calculadoras ===");
+await import("./calc_reference.mjs");
