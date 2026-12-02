@@ -1,58 +1,45 @@
 // Cloudflare Worker del Asistente Clínico.
 // - Guarda las claves de IA (nunca llegan al navegador ni a GitHub).
 // - Pide un código de acceso para que nadie más gaste tu cuota gratuita.
-// - Prueba proveedores en orden (Groq → OpenRouter) y pasa al siguiente si uno está saturado.
+// - Prueba proveedores en orden (Groq, Gemini, Mistral, OpenRouter, IA de Cloudflare) y pasa al siguiente si uno está saturado.
 // - Sirve de puente hacia PubMed / ClinicalTrials.gov / Europe PMC.
 // No guarda ni registra el contenido de las consultas.
 //
 // Variables (Cloudflare → tu Worker → Settings → Variables and Secrets):
 //   ACCESS_CODE         (secreto, obligatorio) código que escribirá tu suegro en la página
 //   GROQ_API_KEY        (secreto) clave de https://console.groq.com
-//   OPENROUTER_API_KEY  (secreto, opcional) clave de https://openrouter.ai — respaldo
+//   OPENROUTER_API_KEY  (secreto, opcional) clave de https://openrouter.ai
+//   GEMINI_API_KEY      (secreto, opcional) clave gratuita de https://aistudio.google.com/apikey
+//   MISTRAL_API_KEY     (secreto, opcional) clave gratuita de https://console.mistral.ai
+//   AI                  (enlace "Workers AI", opcional) IA incluida en Cloudflare, sin clave
 //   NCBI_API_KEY        (secreto, opcional) clave gratuita de NCBI: sube el límite de PubMed
 //   ALLOWED_ORIGIN      (texto, recomendado) ej. https://tu-usuario.github.io
 //   PROVIDERS           (texto, opcional) JSON {"main":[...],"verify":[...],"vision_a":[...],"vision_b":[...]}
 //                       para cambiar modelos sin tocar el código
 
-// Proveedores por tarea. Cada lista se prueba en orden; si uno está saturado pasa al siguiente.
-//   main    → redacta el análisis      verify, council_b, council_c → consejo de revisores de otras familias
-//   vision_a / vision_b → dos lectores independientes de imágenes
+// Proveedores por tarea. Cada lista se prueba en orden; si uno está saturado o falta su clave, pasa al siguiente.
+//   main → redacta el análisis.   verify y council_* → consejo de revisores, uno por familia de modelos.
+//   vision_a / vision_b → dos lectores independientes de imágenes.
 const GROQ = "https://api.groq.com/openai/v1/chat/completions";
 const OR = "https://openrouter.ai/api/v1/chat/completions";
+const GEM = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+const MIS = "https://api.mistral.ai/v1/chat/completions";
+const groq = (model, extra = {}) => ({ name: "groq", url: GROQ, key: "GROQ_API_KEY", model, extra });
+const or = model => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model, extra: {} });
+const gem = model => ({ name: "gemini", url: GEM, key: "GEMINI_API_KEY", model, extra: { reasoning_effort: "low" } });
+const mis = model => ({ name: "mistral", url: MIS, key: "MISTRAL_API_KEY", model, extra: {} });
+const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
+const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_PROVIDERS = {
-  main: [
-    { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "openai/gpt-oss-120b", extra: { reasoning_effort: "low" } },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
-  ],
-  verify: [
-    { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "qwen/qwen3.8-27b", extra: {} },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
-  ],
-  // Consejo de revisores: familias distintas del redactor (GPT-OSS). Si un modelo gratuito desaparece,
-  // la lista pasa al siguiente; openrouter/free elige un modelo gratuito disponible.
-  council_b: [
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "deepseek/deepseek-chat-v3:free", extra: {} },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "deepseek/deepseek-r1:free", extra: {} },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
-  ],
-  council_c: [
-    { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "llama-3.3-70b-versatile", extra: {} },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "meta-llama/llama-3.3-70b-instruct:free", extra: {} },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "google/gemma-3-27b-it:free", extra: {} },
-  ],
-  council_d: [
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "z-ai/glm-4.7-flash:free", extra: {} },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "mistralai/mistral-small-3.2-24b-instruct:free", extra: {} },
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
-  ],
-  vision_a: [
-    { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "qwen/qwen3.8-27b", extra: {} },
-    { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "meta-models/muse-spark-open", extra: {} },
-  ],
-  vision_b: [
-    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
-    { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "meta-models/muse-spark-open", extra: {} },
-  ],
+  main: [groq("openai/gpt-oss-120b", { reasoning_effort: "low" }), gem("gemini-flash-latest"), mis("mistral-medium-latest"), or("openrouter/free"), cf(CF_LLAMA)],
+  // Consejo: cada revisor es de una familia distinta (Qwen, Google, Meta, Mistral, DeepSeek/GLM) y tiene respaldos.
+  verify: [groq("qwen/qwen3.8-27b"), or("qwen/qwen3-235b-a22b:free"), or("openrouter/free")],
+  council_b: [gem("gemini-flash-latest"), gem("gemini-3-flash-preview"), gem("gemini-flash-lite-latest"), or("google/gemma-3-27b-it:free")],
+  council_c: [groq("llama-3.3-70b-versatile"), cf(CF_LLAMA), or("meta-llama/llama-3.3-70b-instruct:free")],
+  council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), or("mistralai/mistral-small-3.2-24b-instruct:free")],
+  council_e: [or("deepseek/deepseek-chat-v3:free"), or("z-ai/glm-4.7-flash:free"), or("deepseek/deepseek-r1:free"), or("openrouter/free")],
+  vision_a: [groq("qwen/qwen3.8-27b"), mis("mistral-medium-latest"), groq("meta-models/muse-spark-open")],
+  vision_b: [gem("gemini-flash-latest"), gem("gemini-3-flash-preview"), or("openrouter/free"), groq("meta-models/muse-spark-open")],
 };
 function allProviders(env) {
   if (!env.PROVIDERS) return DEFAULT_PROVIDERS;
@@ -120,6 +107,16 @@ function cleanContent(c, budget) {
 }
 
 async function callProvider(p, env, body) {
+  if (p.name === "cloudflare") { // IA incluida en Cloudflare: se llama por el enlace, no por internet
+    try {
+      const out = await env.AI.run(p.model, { messages: body.messages, max_tokens: body.max_tokens, temperature: body.temperature });
+      let content = out?.response ?? out?.choices?.[0]?.message?.content ?? "";
+      if (typeof content !== "string") content = JSON.stringify(content);
+      return { status: content ? 200 : 502, data: { model: p.model, choices: [{ message: { content }, finish_reason: out?.choices?.[0]?.finish_reason || null }], usage: out?.usage || null }, wait: null };
+    } catch (e) {
+      const msg = String(e?.message || e); return { status: /limit|neuron|quota|429/i.test(msg) ? 429 : 502, data: { error: { message: msg } }, wait: null };
+    }
+  }
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 90000);
   try {
     const r = await fetch(p.url, {
@@ -152,8 +149,8 @@ async function handleChat(req, env, cors) {
   const task = tasksOf(env).includes(input.task) ? input.task : "main";
   const maxTokens = Math.min(MAX_OUTPUT_TOKENS, Math.max(200, +input.max_tokens || 2500));
 
-  const list = providers(env, task);
-  if (!list.length) return json({ error: `No hay proveedor configurado para la tarea "${task}" (revise GROQ_API_KEY / OPENROUTER_API_KEY).` }, 503, cors);
+  const list = providers(env, task).filter(p => !(p.text && budget.images)); // los de solo texto no leen imágenes
+  if (!list.length) return json({ error: `No hay proveedor configurado para la tarea "${task}" (revise las claves GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY u OPENROUTER_API_KEY).` }, 503, cors);
 
   let minWait = null; const errors = [];
   for (const p of list) {
@@ -199,7 +196,7 @@ export default {
 
     if (path === "/api/health") {
       const byTask = Object.fromEntries(tasksOf(env).map(t => [t, providers(env, t).map(p => `${p.name} (${p.model})`)]));
-      return json({ ok: true, version: "1.7", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.8", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

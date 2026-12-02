@@ -13,6 +13,11 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 2.0: más fuentes gratuitas de IA
+- **Cinco revisores de cinco familias:** Qwen, Gemini (Google), Llama (Meta), Mistral y DeepSeek/GLM. Cada uno tiene respaldos, de modo que si uno se satura el consejo no se queda corto.
+- **Gemini y Mistral** se suman con claves gratuitas; Gemini también lee imágenes. **La IA incluida en Cloudflare** queda como último respaldo, sin clave.
+- En Ajustes, "Probar conexión" dice qué fuentes están conectadas y cuáles faltan.
+
 ### Novedades de la versión 1.9: un solo botón que se adapta a la complejidad
 - **Un solo "Analizar caso".** Se quitó el botón "Caso de diagnóstico difícil". Igual que en el skill (fase P2c), el análisis revisa unos criterios de disparo: ninguna hipótesis explica el cuadro, 3 o más hipótesis sin prueba que las separe, odisea diagnóstica, varios sistemas afectados, poca evidencia, falla de 2 o más tratamientos, sospecha de enfermedad rara, o que el médico lo pida ("nadie sabe qué tiene"). Si se cumple alguno, la investigación profunda se activa sola dentro del mismo análisis y la junta debe aceptar, rechazar o reordenar cada candidato. El paso dice por qué se activó o por qué no hizo falta.
 - **Búsquedas por combinación que sí encuentran.** Sin comillas, de tres hallazgos a pares, más "diagnóstico diferencial" del hallazgo más específico y una búsqueda propia para cada candidato; los artículos se asignan a su candidato por código.
@@ -98,6 +103,9 @@ Se necesitan 3 cuentas: **Groq** (la IA), **Cloudflare** (guarda las claves) y *
 
 ### 2. Claves opcionales
 - **OpenRouter** (respaldo cuando Groq está saturado): cree una cuenta en <https://openrouter.ai> y luego vaya a **Keys → Create key**. Los modelos gratuitos de OpenRouter pueden pasar por proveedores que guardan las consultas. Por eso la página quita los identificadores antes de enviar el texto. Si prefiere no usarlo, omita esta clave.
+- **Gemini de Google** (revisor del consejo y segundo lector de imágenes, gratis y sin tarjeta): entre a <https://aistudio.google.com/apikey> con una cuenta de Google y dé clic en **Create API key**.
+- **Mistral** (revisor del consejo, gratis y sin tarjeta; pide verificar un teléfono): cree una cuenta en <https://console.mistral.ai>, active el plan gratuito y vaya a **API Keys → Create new key**. En el plan gratuito Mistral puede usar las consultas para entrenar; en **Admin → Privacy** puede desactivarlo.
+- **IA de Cloudflare** (respaldo sin clave, 10,000 "neuronas" diarias): en el Worker, **Settings → Bindings → Add → Workers AI**, con el nombre `AI`.
 - **NCBI** (sube el límite de PubMed de 3 a 10 consultas por segundo): en <https://www.ncbi.nlm.nih.gov/account/>, entre a **Account settings → API Key Management → Create**.
 
 ### 3. El Worker de Cloudflare (guarda las claves)
@@ -111,6 +119,8 @@ Se necesitan 3 cuentas: **Groq** (la IA), **Cloudflare** (guarda las claves) y *
 | `ACCESS_CODE` | Un código que usted invente (p. ej. `Internista-2026!`). Su suegro lo escribirá una sola vez. |
 | `GROQ_API_KEY` | La clave del paso 1 |
 | `OPENROUTER_API_KEY` | (opcional) |
+| `GEMINI_API_KEY` | (opcional, recomendado) |
+| `MISTRAL_API_KEY` | (opcional, recomendado) |
 | `NCBI_API_KEY` | (opcional) |
 | `ALLOWED_ORIGIN` | La dirección de la página del paso 4, p. ej. `https://su-usuario.github.io` (sin nada después de `.io`) |
 

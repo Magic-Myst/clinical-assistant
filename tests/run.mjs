@@ -169,6 +169,22 @@ await t("Tareas: el revisor usa otro modelo que el redactor", async () => {
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: b }), env)).json();
   assert.equal(j.task, "verify"); assert.notEqual(models[0], "openai/gpt-oss-120b"); assert.equal(j.content, "{}");
 });
+await t("Gemini y Mistral entran como revisores con sus claves", async () => {
+  const urls = []; globalThis.fetch = async u => { urls.push(u); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  const e2 = { ...env, GEMINI_API_KEY: "G", MISTRAL_API_KEY: "M" };
+  for (const task of ["council_b", "council_d"]) await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "u" }] }) }), e2);
+  assert.match(urls[0], /generativelanguage/); assert.match(urls[1], /mistral/);
+  const h = await (await worker.fetch(req("/api/health"), e2)).json(); assert.ok(h.tasks.council_e.length && h.tasks.council_b[0].startsWith("gemini"));
+});
+await t("IA de Cloudflare: respaldo sin clave cuando lo demás se satura", async () => {
+  globalThis.fetch = async () => new Response("{}", { status: 429 });
+  const AI = { run: async (m, i) => ({ response: "respaldo " + m.split("/").pop() }) };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: "u" }] }) }), { ...env, AI })).json();
+  assert.equal(j.provider, "cloudflare"); assert.match(j.content, /respaldo/);
+  const img = { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } };
+  const r = await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: [{ type: "text", text: "x" }, img] }] }) }), { ...env, AI });
+  assert.equal(r.status, 429); // con imágenes no se usa el modelo de solo texto
+});
 await t("Acepta imágenes válidas y rechaza más de 2 o formatos raros", async () => {
   globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
   const img = { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } };
@@ -297,7 +313,7 @@ await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () =
 });
 await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", async () => {
   let n = 0; globalThis.fetch = async (u, o) => { n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
-  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", messages: [{ role: "user", content: "x" }] }) }), env)).json();
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env)).json();
   assert.equal(j.content, "ok"); assert.equal(n, 2);
 });
 

@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=1.9";
-import { createClient, parseJSONLoose } from "./ai.js?v=1.9";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=1.9";
-import * as P from "./prompts.js?v=1.9";
-import { deidentify } from "./deid.js?v=1.9";
-import { translateQuery, looksSpanish } from "./dict.js?v=1.9";
-import { citationGate, renderMarkdown } from "./markdown.js?v=1.9";
-import { CALCULATORS } from "./calculators.js?v=1.9";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.9";
-import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=1.9";
-import { shrinkImage } from "./images.js?v=1.9";
-export const APP_VERSION = "1.9";
+import { loadSettings, saveSettings } from "./config.js?v=2.0";
+import { createClient, parseJSONLoose } from "./ai.js?v=2.0";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.0";
+import * as P from "./prompts.js?v=2.0";
+import { deidentify } from "./deid.js?v=2.0";
+import { translateQuery, looksSpanish } from "./dict.js?v=2.0";
+import { citationGate, renderMarkdown } from "./markdown.js?v=2.0";
+import { CALCULATORS } from "./calculators.js?v=2.0";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.0";
+import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.0";
+import { shrinkImage } from "./images.js?v=2.0";
+export const APP_VERSION = "2.0";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -167,7 +167,7 @@ const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrec
 //  - una sola voz → no se toca: se muestra para que el médico decida.
 // El consejo se arma con las tareas que ofrece el Worker (verify y council_*): agregar un revisor más
 // es solo agregar "council_e" en la variable PROVIDERS de Cloudflare.
-let COUNCIL = [["verify", "Revisor 1"], ["council_b", "Revisor 2"], ["council_c", "Revisor 3"], ["council_d", "Revisor 4"]];
+let COUNCIL = [["verify", "Revisor 1"], ["council_b", "Revisor 2"], ["council_c", "Revisor 3"], ["council_d", "Revisor 4"], ["council_e", "Revisor 5"]];
 function setCouncil(tasks) {
   const t = Object.keys(tasks || {}).filter(k => (k === "verify" || /^council_/.test(k)) && (tasks[k] || []).length).sort();
   if (t.length) COUNCIL = t.map((k, i) => [k, `Revisor ${i + 1}`]);
@@ -1055,8 +1055,11 @@ $("aj-guardar").onclick = async () => {
 $("aj-probar").onclick = async () => {
   const h = await refreshStatus();
   const t = h.tasks || {};
+  const SRC = { groq: "Groq", gemini: "Gemini (Google)", mistral: "Mistral", openrouter: "OpenRouter", cloudflare: "IA de Cloudflare" };
+  const have = new Set(Object.values(t).flat().map(x => String(x).split(" ")[0]));
+  const conn = Object.keys(SRC).filter(k => have.has(k)).map(k => SRC[k]), miss = Object.keys(SRC).filter(k => !have.has(k)).map(k => SRC[k]);
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || k + " sin clave").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${h.version ? "" : " El Worker tiene una versión anterior: actualícelo para usar la revisión y las imágenes."}`
+    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || k + " sin clave").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${parseFloat(h.version || 0) >= 1.8 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar Gemini, Mistral y la IA de Cloudflare."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
 };
 $("aj-copiar").onclick = async () => {
