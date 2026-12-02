@@ -22,7 +22,10 @@ REGLAS (siempre activas):
 12. CONTEXTO MÉXICO: considera disponibilidad en IMSS/ISSSTE/IMSS-Bienestar y medio privado; si algo puede no estar disponible, nombra la alternativa. No afirmes que un fármaco está en el Compendio Nacional sin verificar.
 13. PROPORCIONALIDAD: una prueba que no cambia el manejo dado el estado funcional y las metas del paciente no se pide. Si hay deterioro funcional rápido, enfermedad avanzada o fragilidad, plantea en paralelo el plan dirigido a la enfermedad y el plan de confort, con la misma seriedad.
 14. PRUEBAS: prefiere la prueba barata, rápida y disponible si discrimina igual; una prueba positiva en ambos candidatos no discrimina nada.
-15. Sé conciso: tablas cortas y viñetas. Nada de relleno.`;
+15. UNIDADES: en México los laboratorios vienen en unidades convencionales (glucosa, creatinina, colesterol en mg/dL). Antes de comparar con un criterio, convierte y escribe ambos valores (glucosa mmol/L = mg/dL ÷ 18; creatinina µmol/L = mg/dL × 88.4). Solo afirma que se cumple un criterio diagnóstico si el valor del paciente realmente lo cumple; si no, dilo ("no cumple criterio de X: glucosa 342 mg/dL = 19 mmol/L").
+16. CAMBIO DE PATRÓN: si una enfermedad crónica estable se descompensa sin causa clara (p. ej. DM2 controlada que se descontrola con pérdida de peso), la descompensación es un hallazgo que exige causa: fármaco, infección, neoplasia (páncreas si hay pérdida de peso, dolor epigástrico o colestasis), endocrinopatía o apego. "Mal apego" es un diagnóstico de exclusión.
+17. ORDEN DEL DIFERENCIAL: ordena por probabilidad Y por gravedad/tratabilidad (lo grave y tratable que no se puede pasar por alto va arriba aunque sea menos probable). No llenes la tabla con entidades que los datos contradicen: menciónalas como descartadas en una línea, con el dato que las descarta.
+18. Sé conciso: tablas cortas y viñetas. Nada de relleno. Dosis de urgencia (insulina IV, potasio, líquidos) solo si la urgencia cumple criterios.`;
 
 // Paso 1 del caso: estructurar y planear búsquedas. Respuesta en JSON.
 export const CASE_STRUCTURE = `TAREA: estructura el caso y planea la búsqueda bibliográfica. NO escribas el plan todavía.
@@ -39,7 +42,7 @@ Responde SOLO con un objeto JSON válido (sin texto fuera de él) con esta forma
  "ensayos": "condition in English for ClinicalTrials.gov, or empty",
  "preguntas": ["datos concretos que conviene pedir al médico y por qué"]
 }
-Máximo 6 entidades en el diferencial, 4 búsquedas y 5 preguntas. Las búsquedas van en inglés.`;
+Máximo 6 entidades en el diferencial (ordenadas según la regla 17, sin entidades que los datos contradicen), 4 búsquedas y 5 preguntas. Incluye al menos una búsqueda para la entidad grave más importante del diferencial. "urgencia" es true solo si los datos cumplen criterios de urgencia (convierte unidades primero). Las búsquedas van en inglés.`;
 
 // Paso 2 del caso: junta clínica + plan, con la evidencia recuperada.
 export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escribe el análisis en Markdown con exactamente estas secciones:
@@ -49,7 +52,8 @@ export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escri
 ## 2. Auditoría del marco
 Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóstico de entrada; lectura alternativa de marcadores muy alterados. Si no aplica, dilo en una línea.
 ## 3. Diagnóstico diferencial
-Tabla: | Entidad | A favor | En contra | Prueba discriminante | Confianza |
+Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
+Debajo, una línea "Descartados:" con lo que los datos ya excluyen y por qué.
 ## 4. Lo que dice la evidencia
 Viñetas con [PMID:n] y el nivel indicado en la lista (guía, metaanálisis, ECA…). Señala si las guías discrepan entre sí. Señala si el paciente cae fuera de la población estudiada.
 ## 5. Junta clínica
@@ -61,7 +65,8 @@ Qué mejoría esperar y cuándo; retrocesos esperables; qué SÍ indica falla o 
 ## 8. Datos que faltan
 Lista de lo que conviene obtener, cada uno con qué cambiaría.
 ## 9. Confianza global
-Confianza | Cambiaría si | Base.`;
+Confianza | Cambiaría si | Base.
+Escribe las 9 secciones completas; sé breve en 1, 2 y 5 para que alcance el espacio.`;
 
 // Seguimiento: dato nuevo sobre un caso ya analizado.
 export const CASE_UPDATE = `TAREA: llegó información nueva sobre un caso ya analizado. Escribe en Markdown:

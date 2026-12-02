@@ -36,12 +36,15 @@ export function createClient(getSettings) {
   }
 
   // Llamada a la IA. Si el plan gratuito está saturado, espera lo que pida el proveedor y reintenta.
-  async function chat({ system, user, json = false, maxTokens = 2500 }, onWait = () => {}) {
+  async function chat({ system, user, json = false, maxTokens = 2500, partial = "" }, onWait = () => {}) {
     if (!base()) throw new Error("La IA no está configurada. Abra Ajustes y escriba la dirección del Worker.");
+    const messages = [{ role: "system", content: system }, { role: "user", content: user }];
+    if (partial) messages.push({ role: "assistant", content: partial },
+      { role: "user", content: "Tu respuesta se cortó. Continúa EXACTAMENTE desde donde quedó, sin repetir nada de lo anterior y sin encabezado introductorio. Termina todas las secciones que falten." });
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await timed(`${base()}/api/chat`, {
         method: "POST", headers: headers(),
-        body: JSON.stringify({ messages: [{ role: "system", content: system }, { role: "user", content: user }], json, max_tokens: maxTokens }),
+        body: JSON.stringify({ messages, json, max_tokens: maxTokens }),
       }, 120000);
       if (r.status === 401) throw new Error("Código de acceso incorrecto. Revíselo en Ajustes.");
       const data = await r.json().catch(() => ({}));
@@ -56,6 +59,21 @@ export function createClient(getSettings) {
     throw new Error("El servicio gratuito de IA está saturado. Intente de nuevo en unos minutos.");
   }
 
+  // Igual que chat(), pero si la respuesta llega cortada (falta la sección final "endMarker")
+  // pide hasta 2 continuaciones y las une.
+  async function complete(opts, endMarker, onWait = () => {}, onContinue = () => {}) {
+    const first = await chat(opts, onWait);
+    let content = first.content;
+    for (let i = 0; i < 2 && endMarker && !content.includes(endMarker); i++) {
+      onContinue(i + 1);
+      try {
+        const more = await chat({ ...opts, partial: content.slice(-6000) }, onWait);
+        content = content.replace(/\s*\**\s*$/, "") + (/\n$/.test(content) ? "" : "\n") + more.content.trimStart();
+      } catch { break; }
+    }
+    return { ...first, content, truncated: !!endMarker && !content.includes(endMarker) };
+  }
+
   async function health() {
     if (!base()) return { ok: false, reason: "sin-worker" };
     try {
@@ -65,7 +83,7 @@ export function createClient(getSettings) {
     } catch { return { ok: false, reason: "sin-conexion" }; }
   }
 
-  return { getText, chat, health, hasAI: () => !!base() };
+  return { getText, chat, complete, health, hasAI: () => !!base() };
 }
 
 // Extrae un objeto JSON aunque el modelo lo envuelva en texto o en ```json.

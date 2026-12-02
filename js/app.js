@@ -93,6 +93,7 @@ function aiResultHTML(content, articles, trials, meta) {
   let h = `<div class="draft-banner">BORRADOR — apoyo a la decisión para revisión del médico tratante · ${today()}</div>`;
   h += renderMarkdown(gate.md);
   if (gate.removed.length) h += `<div class="notice warn">La IA mencionó ${gate.removed.length} referencia(s) que no estaban en la búsqueda (${esc(gate.removed.join(", "))}); se eliminaron porque no se pudieron verificar.</div>`;
+  if (meta.truncated) h += `<div class="notice warn">La respuesta de la IA quedó incompleta (límite del plan gratuito). Puede volver a intentarlo en un minuto.</div>`;
   h += `<p class="meta">Generado con ${esc(meta.provider)} · ${esc(meta.model)} · ${gate.used.length} cita(s) verificadas contra PubMed.</p>`;
   return { html: h, gate };
 }
@@ -200,11 +201,11 @@ $("caso-btn").onclick = async () => {
       "Bisagras: " + (st.bisagras || []).map(b => `${b.dato} [${b.estado}] — ${b.por_que}`).join("; "),
       "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500),
     ].filter(x => x !== null).join("\n");
-    const r2 = await client.chat({
+    const r2 = await client.complete({
       system: P.CORE + "\n\n" + P.CASE_BOARD,
       user: structured + "\n\n" + P.evidenceBlock(forAI) + "\n\n" + P.trialsBlock(trials.slice(0, 5)),
-      maxTokens: 2400,
-    }, wait(4));
+      maxTokens: 2600,
+    }, "## 9", wait(4), n => s.note(4, `la respuesta se cortó, completando (${n})`));
     s.done(4, `${r2.provider}`);
 
     // 6. Citas + presentación
@@ -231,12 +232,12 @@ $("seg-btn").onclick = async () => {
   const btn = $("seg-btn"); busy(btn, true, "Actualizando…");
   try {
     const di = deidentify(txt.slice(0, 2000));
-    const r = await client.chat({
+    const r = await client.complete({
       system: P.CORE + "\n\n" + P.CASE_UPDATE,
       user: lastCase.structured.slice(0, 2500) + "\n\nANÁLISIS PREVIO (resumen):\n" + lastCase.analysis.slice(0, 4500) +
         "\n\n" + P.evidenceBlock(lastCase.forAI) + "\n\nDATO NUEVO O PREGUNTA:\n" + di.text,
       maxTokens: 1800,
-    }, secs => { btn.textContent = secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…"; });
+    }, "## Confianza", secs => { btn.textContent = secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…"; });
     const res = aiResultHTML(r.content, lastCase.forAI, lastCase.trials, r);
     show(out, `<div id="seg-imprimible">${res.html}</div>${actionsHTML("seg-imprimible")}`);
     lastCase.analysis += "\n\nACTUALIZACIÓN:\n" + r.content;
@@ -276,8 +277,8 @@ $("ev-ia-btn").onclick = async () => {
   const btn = $("ev-ia-btn"), out = $("ev-ia-resultado"); busy(btn, true, "Leyendo los estudios…");
   try {
     const items = lastEvidence.articles.slice(0, settings.MAX_EVIDENCE_FOR_AI);
-    const r = await client.chat({ system: P.CORE + "\n\n" + P.EVIDENCE_SYNTHESIS, user: "PREGUNTA: " + deidentify(lastEvidence.question).text + "\n\n" + P.evidenceBlock(items), maxTokens: 2000 },
-      secs => { btn.textContent = secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…"; });
+    const r = await client.complete({ system: P.CORE + "\n\n" + P.EVIDENCE_SYNTHESIS, user: "PREGUNTA: " + deidentify(lastEvidence.question).text + "\n\n" + P.evidenceBlock(items), maxTokens: 2000 },
+      "## Confianza", secs => { btn.textContent = secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…"; });
     const res = aiResultHTML(r.content, items, [], r);
     show(out, `<div id="ev-imprimible">${res.html}</div>${actionsHTML("ev-imprimible")}`);
   } catch (e) { show(out, `<div class="notice alert">${esc(e.message)}</div>`); }
@@ -318,9 +319,9 @@ $("nov-ia-btn").onclick = async () => {
   const btn = $("nov-ia-btn"), out = $("nov-ia-resultado"); busy(btn, true, "Resumiendo…");
   try {
     const items = lastFrontier.articles.slice(0, settings.MAX_EVIDENCE_FOR_AI);
-    const r = await client.chat({ system: P.CORE + "\n\n" + P.FRONTIER,
+    const r = await client.complete({ system: P.CORE + "\n\n" + P.FRONTIER,
       user: `TEMA: ${lastFrontier.topic}\nFECHA: ${today()}\n\n` + P.evidenceBlock(items) + "\n\n" + P.trialsBlock(lastFrontier.trials.slice(0, 8)), maxTokens: 1800 },
-      secs => { btn.textContent = secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…"; });
+      "Ventana", secs => { btn.textContent = secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…"; });
     const res = aiResultHTML(r.content, items, lastFrontier.trials, r);
     show(out, `<div id="nov-imprimible">${res.html}</div>${actionsHTML("nov-imprimible")}`);
   } catch (e) { show(out, `<div class="notice alert">${esc(e.message)}</div>`); }
