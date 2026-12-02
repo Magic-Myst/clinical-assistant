@@ -427,6 +427,24 @@ await t("Worker: sin token de GitHub, el revisor 3 cae a la IA de Cloudflare", a
   assert.match(h.tasks.council_c[0], /cloudflare/);
 });
 
+await t("Worker: el revisor salta el modelo que redactó y pasa al siguiente", async () => {
+  const sent = []; globalThis.fetch = async (u, o) => { sent.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", avoid: "gemini-flash-latest", messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G" });
+  assert.equal(sent[0], "gemini-flash-lite-latest");
+});
+await t("Worker: explica un 200 vacío o no JSON y rescata el JSON del razonamiento", async () => {
+  let n = 0; globalThis.fetch = async () => { n++; return n === 1 ? new Response("OK ", { status: 200 }) : new Response(JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "", reasoning: "pienso... {\"problemas\": []}" } }] }), { status: 200 }); };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", json: true, messages: [{ role: "user", content: "x" }] }) }), { ...env, GITHUB_MODELS_TOKEN: "t" })).json();
+  assert.equal(j.content, '{"problemas": []}'); assert.match(j.fallbacks[0], /no es JSON: «OK »/);
+  globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "", reasoning: "pienso sin terminar" } }] }), { status: 200 });
+  const k = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", json: true, messages: [{ role: "user", content: "x" }] }) }), { ...env, GITHUB_MODELS_TOKEN: "t" })).json();
+  assert.match(k.details[0], /sin texto \(fin: length, se le fue en razonar\)/);
+});
+await t("Consejo: las alarmas a vigilar (## 7) no son 'dato inventado'", () => {
+  const an = "## 1. Resumen\nx\n## 7. Curso esperado y alarmas\nRetrocesos: ictericia franca, fiebre";
+  assert.equal(isPatientClaim({ tipo: "dato_inventado", cita: "ictericia franca" }, an), false);
+});
+
 console.log("Sintaxis");
 await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
   const { execFileSync } = await import("node:child_process");

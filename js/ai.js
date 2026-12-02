@@ -36,7 +36,7 @@ export function createClient(getSettings) {
   }
 
   // Llamada a la IA. Si el plan gratuito está saturado, espera lo que pida el proveedor y reintenta.
-  async function chat({ system, user, json = false, maxTokens = 2500, partial = "", task = "main", images = [] }, onWait = () => {}) {
+  async function chat({ system, user, json = false, maxTokens = 2500, partial = "", task = "main", images = [], avoid = "" }, onWait = () => {}) {
     if (!base()) throw new Error("La IA no está configurada.");
     const userContent = images.length
       ? [{ type: "text", text: user }, ...images.map(url => ({ type: "image_url", image_url: { url } }))] : user;
@@ -46,7 +46,7 @@ export function createClient(getSettings) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await timed(`${base()}/api/chat`, {
         method: "POST", headers: headers(),
-        body: JSON.stringify({ messages, json, max_tokens: maxTokens, task }),
+        body: JSON.stringify({ messages, json, max_tokens: maxTokens, task, ...(avoid ? { avoid } : {}) }),
       }, 120000);
       if (r.status === 401) throw Object.assign(new Error("El código de acceso no es válido. Abra de nuevo su enlace personal."), { code: 401 });
       const data = await r.json().catch(() => ({}));

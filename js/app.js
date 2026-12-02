@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=2.5";
-import { createClient, parseJSONLoose } from "./ai.js?v=2.5";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.5";
-import * as P from "./prompts.js?v=2.5";
-import { deidentify } from "./deid.js?v=2.5";
-import { translateQuery, looksSpanish } from "./dict.js?v=2.5";
-import { citationGate, renderMarkdown } from "./markdown.js?v=2.5";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=2.5";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.5";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.5";
-import { shrinkImage } from "./images.js?v=2.5";
-export const APP_VERSION = "2.5";
+import { loadSettings, saveSettings } from "./config.js?v=2.6";
+import { createClient, parseJSONLoose } from "./ai.js?v=2.6";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.6";
+import * as P from "./prompts.js?v=2.6";
+import { deidentify } from "./deid.js?v=2.6";
+import { translateQuery, looksSpanish } from "./dict.js?v=2.6";
+import { citationGate, renderMarkdown } from "./markdown.js?v=2.6";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=2.6";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.6";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.6";
+import { shrinkImage } from "./images.js?v=2.6";
+export const APP_VERSION = "2.6";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -180,7 +180,7 @@ async function reviewAnalysis(content, ctx, onWait) {
   // Versión corta para revisores con tope de tamaño (GPT de GitHub Models): resúmenes recortados y caso recortado.
   const short = `CASO ORIGINAL (recortado):\n${ctx.caseText.slice(0, 2500)}\n\n${(ctx.calcs || "").slice(0, 1500)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 400) })))}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}»`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
-  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user }, onWait);
+  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "" }, onWait);
   const runs = await Promise.allSettled(COUNCIL.map(([task]) => ask(task)));
   // Reintento único para los revisores que fallaron (límite por minuto): se espera y se piden uno por uno.
   const failed = runs.map((r, i) => r.status === "rejected" && r.reason?.code !== 401 ? i : -1).filter(i => i >= 0);
@@ -1078,7 +1078,7 @@ $("aj-probar").onclick = async () => {
   const have = new Set(Object.values(t).flat().map(x => String(x).split(" ")[0]));
   const conn = Object.keys(SRC).filter(k => have.has(k)).map(k => SRC[k]), miss = Object.keys(SRC).filter(k => !have.has(k)).map(k => SRC[k]);
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de GitHub Models: ${esc(h.github_models || "no informado")}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.13", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
+    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de GitHub Models: ${esc(h.github_models || "no informado")}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.14", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
 };
 $("aj-copiar").onclick = async () => {

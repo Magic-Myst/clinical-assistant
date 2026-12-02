@@ -123,8 +123,8 @@ export function statGate(md, sourceText) {
   return issues.filter((x, i, arr) => arr.findIndex(y => y.cita === x.cita) === i);
 }
 
-// "Dato inventado" solo aplica a hechos del paciente. En el diagnóstico diferencial (## 3), el plan (## 6) y los datos
-// que faltan (## 8) lo que aparece son hipótesis y pruebas propuestas: eso es razonamiento, no un dato del paciente.
+// "Dato inventado" solo aplica a hechos del paciente. En el diagnóstico diferencial (## 3), el plan (## 6), las alarmas
+// a vigilar (## 7) y los datos que faltan (## 8) lo que aparece son hipótesis y pruebas propuestas: eso es razonamiento, no un dato del paciente.
 // En la auditoría del marco (## 2) solo cuenta si la cita trae un número o afirma un hallazgo.
 const ASSERTS = /\b(presenta|present[oó]|tiene|ten[ií]a|refiere|report[oó]|reporta|mostr[oó]|muestra|se encontr[oó]|con antecedente|antecedente de|normal|elevad|disminuid|positiv|negativ|confirmad|document|diagnosticad[oa]|cursa con|evidencia de)/i;
 export function isPatientClaim(p, analysis = "") {
@@ -134,7 +134,7 @@ export function isPatientClaim(p, analysis = "") {
   const before = analysis.slice(0, pos.start);
   const heads = [...before.matchAll(/^#{1,3}\s*(\d+)\b/gm)];
   const sec = heads.length ? +heads[heads.length - 1][1] : 0;
-  if ([6, 8].includes(sec)) return false;
+  if ([6, 7, 8].includes(sec)) return false; // plan, alarmas a vigilar y datos que faltan: no son hechos del paciente
   const claimLike = /\d/.test(p.cita) || ASSERTS.test(p.cita);
   if (sec === 3) {
     // En la tabla del diferencial: la entidad (1.ª columna) y la prueba discriminante (4.ª) son propuestas;

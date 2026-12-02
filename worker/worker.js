@@ -26,17 +26,19 @@ const OR = "https://openrouter.ai/api/v1/chat/completions";
 const GEM = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const MIS = "https://api.mistral.ai/v1/chat/completions";
 const groq = (model, extra = {}) => ({ name: "groq", url: GROQ, key: "GROQ_API_KEY", model, extra });
-const or = model => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model, extra: {} });
+const or = model => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model, extra: model === "openrouter/free" ? { reasoning: { effort: "low" } } : {}, minTokens: model === "openrouter/free" ? 3500 : 0 });
 const gem = model => ({ name: "gemini", url: GEM, key: "GEMINI_API_KEY", model, extra: { reasoning_effort: "low" } });
 const mis = model => ({ name: "mistral", url: MIS, key: "MISTRAL_API_KEY", model, extra: {} });
 const GHM = "https://models.github.ai/inference/chat/completions";
 // GitHub Models: gratis pero con tope de ~8,000 tokens por consulta; maxChars evita gastar intentos que no caben.
+const GHA = "https://models.inference.ai.azure.com/chat/completions"; // dirección anterior de GitHub Models, mismo token
+const gha = (model, opts = {}) => ({ name: "github", url: GHA, key: "GITHUB_MODELS_TOKEN", model, extra: {}, maxChars: 26000, legacy: true, ...opts });
 const ghm = model => ({ name: "github", url: GHM, key: "GITHUB_MODELS_TOKEN", model, extra: {}, maxChars: 26000 });
 // "gh:patrón" = el primer modelo del catálogo de GitHub Models cuyo nombre coincida (catálogo consultado cada 6 h).
 // minTokens: los modelos que razonan en voz alta (DeepSeek R1, MAI-DS-R1) necesitan más espacio de respuesta.
 const ghp = (pattern, opts = {}) => ({ name: "github", url: GHM, key: "GITHUB_MODELS_TOKEN", model: "gh:" + pattern, extra: {}, maxChars: 26000, ...opts });
 // "free:patrón" = el primer modelo GRATUITO de OpenRouter cuyo nombre coincida (la lista se consulta sola cada 6 h).
-const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "free:" + pattern, extra: {} });
+const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "free:" + pattern, extra: { reasoning: { effort: "low" } }, minTokens: 3500 });
 const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
 const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_PROVIDERS = {
@@ -45,10 +47,10 @@ const DEFAULT_PROVIDERS = {
   // Consejo: cada revisor es de una familia distinta y tiene respaldos.
   verify: [groq("qwen/qwen3.8-27b"), orf("qwen"), or("openrouter/free")],                                     // Qwen (Alibaba)
   council_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), gem("gemma-3-27b-it"), orf("gemma|gemini")], // Google
-  council_c: [ghp("deepseek-r1", { minTokens: 4000 }), ghm("deepseek/deepseek-r1-0528"), ghp("deepseek-v3"), ghp("llama-4|llama-3\\.3"), cf(CF_LLAMA)], // DeepSeek R1 (razonamiento)
+  council_c: [ghp("deepseek-r1", { minTokens: 4000 }), ghm("deepseek/deepseek-r1-0528"), ghp("deepseek-v3"), ghp("llama-4|llama-3\\.3"), gha("DeepSeek-R1", { minTokens: 4000 }), cf(CF_LLAMA)], // DeepSeek R1 (razonamiento)
   council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), orf("mistral"), orf("any#0")],          // Mistral, o cualquier otra familia
-  council_e: [ghp("mai-ds-r1", { minTokens: 4000 }), ghm("microsoft/mai-ds-r1"), ghp("phi-4(?!-mini)"), orf("any#1"), or("openrouter/free")], // Microsoft, o la familia libre que haya
-  council_f: [ghm("openai/gpt-4.1"), ghm("openai/gpt-4o"), ghm("openai/gpt-4.1-mini")],                          // GPT (OpenAI)
+  council_e: [ghp("mai-ds-r1", { minTokens: 4000 }), ghm("microsoft/mai-ds-r1"), ghp("phi-4(?!-mini)"), gha("MAI-DS-R1", { minTokens: 4000 }), gha("Phi-4"), orf("any#1"), or("openrouter/free")], // Microsoft, o la familia libre que haya
+  council_f: [ghm("openai/gpt-4.1"), ghm("openai/gpt-4o"), ghm("openai/gpt-4.1-mini"), gha("gpt-4.1"), gha("gpt-4o")],                          // GPT (OpenAI)
   vision_a: [groq("qwen/qwen3.8-27b"), mis("mistral-medium-latest"), groq("meta-models/muse-spark-open")],
   vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), ghm("openai/gpt-4.1"), or("openrouter/free")],
 };
@@ -89,11 +91,16 @@ async function ghCatalog(env = {}) {
   if (Date.now() < GHCAT.until) return GHCAT.ids;
   GHCAT.until = Date.now() + 5 * 60e3;
   try {
-    const r = await fetch("https://models.github.ai/catalog/models", { headers: { "Accept": "application/vnd.github+json", "Authorization": `Bearer ${env.GITHUB_MODELS_TOKEN}`, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "asistente-clinico/1.0" } });
-    if (!r.ok) { GHCAT.status = `GitHub respondió ${r.status}`; return GHCAT.ids; }
-    const j = await r.json(); const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+    let arr = [];
+    for (const h of [{ "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }, { "Accept": "application/json" }]) {
+      const r = await fetch("https://models.github.ai/catalog/models", { headers: { ...h, "Authorization": `Bearer ${env.GITHUB_MODELS_TOKEN}`, "User-Agent": "asistente-clinico/1.0" } });
+      const txt = await r.text();
+      if (!r.ok) { GHCAT.status = `GitHub respondió ${r.status}`; continue; }
+      try { const j = JSON.parse(txt); arr = Array.isArray(j) ? j : (j.data || j.models || []); if (arr.length) break; }
+      catch { GHCAT.status = `GitHub respondió algo que no es una lista: «${txt.slice(0, 40)}»`; }
+    }
     const ids = arr.filter(m => m && m.id && (!m.supported_output_modalities || m.supported_output_modalities.includes("text")) && !/embed/i.test(m.id)).map(m => m.id);
-    GHCAT = ids.length ? { until: Date.now() + 6 * 3600e3, ids, status: `${ids.length} modelos` } : { ...GHCAT, status: "catálogo vacío" };
+    if (ids.length) GHCAT = { until: Date.now() + 6 * 3600e3, ids, status: `${ids.length} modelos` };
   } catch (e) { GHCAT.status = "no se pudo leer el catálogo: " + String(e?.message || e).slice(0, 80); }
   return GHCAT.ids;
 }
@@ -202,11 +209,11 @@ async function callProvider(p, env, body) {
       method: "POST", signal: ctl.signal,
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env[p.key]}`,
         "HTTP-Referer": env.ALLOWED_ORIGIN || "https://github.io", "X-Title": "Asistente Clinico",
-        ...(p.name === "github" ? { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } : {}) },
+        ...(p.name === "github" && !p.legacy ? { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "asistente-clinico/1.0" } : {}) },
       body: JSON.stringify(body),
     });
     const text = await r.text();
-    let data = {}; try { data = JSON.parse(text); } catch { /* respuesta no JSON */ }
+    let data = {}; try { data = JSON.parse(text); } catch { data = { _raw: text.slice(0, 60) }; } // respuesta no JSON
     const wait = parseWait(r.headers.get("retry-after")) ?? parseWait(r.headers.get("x-ratelimit-reset-tokens")) ?? parseWait(r.headers.get("x-ratelimit-reset-requests"));
     return { status: r.status, data, wait };
   } catch (e) {
@@ -231,7 +238,8 @@ async function handleChat(req, env, cors) {
 
   const list = (await resolveFree(providers(env, task), env))
     .filter(p => !(p.text && budget.images))                  // los de solo texto no leen imágenes
-    .filter(p => !(p.maxChars && budget.text > p.maxChars));  // los de consulta corta no reciben textos largos
+    .filter(p => !(p.maxChars && budget.text > p.maxChars))   // los de consulta corta no reciben textos largos
+    .filter(p => !(typeof input.avoid === "string" && input.avoid && p.model === input.avoid)); // un revisor no puede ser el redactor
   if (!list.length) return json({ error: `No hay proveedor configurado para la tarea "${task}" (revise las claves GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY u OPENROUTER_API_KEY).` }, 503, cors);
 
   let minWait = null; const errors = [];
@@ -243,13 +251,18 @@ async function handleChat(req, env, cors) {
     if (r.status === 400) { // un parámetro que este modelo no acepta (modo JSON, razonamiento…): reintento mínimo
       r = await callProvider(p, env, { model: p.model, messages, max_tokens: mt, temperature: 0.2 });
     }
-    const content = r.data?.choices?.[0]?.message?.content;
+    const msg = r.data?.choices?.[0]?.message || {};
+    let content = typeof msg.content === "string" ? msg.content : Array.isArray(msg.content) ? msg.content.map(x => x?.text || "").join("") : "";
+    // Modelos que razonan: si el texto final quedó vacío pero el JSON pedido está al final del razonamiento, se rescata.
+    if (!content.trim() && input.json && typeof msg.reasoning === "string") { const m = msg.reasoning.match(/\{[\s\S]*\}\s*$/); if (m) content = m[0]; }
     if (r.status === 200 && content && content.trim()) {
       return json({ content: content.replace(/<think>[\s\S]*?<\/think>/g, "").trim(), provider: p.name, model: r.data.model || p.model,
         finish_reason: r.data.choices[0].finish_reason || null, usage: r.data.usage || null, task, fallbacks: errors }, 200, cors);
     }
     if (r.status === 429 && r.wait != null) minWait = minWait == null ? r.wait : Math.min(minWait, r.wait);
-    errors.push(`${p.name} ${p.model}: ${r.status}${r.data?.error?.message ? " " + String(r.data.error.message).slice(0, 100) : ""}`);
+    const why = r.data?.error?.message ? " " + String(r.data.error.message).slice(0, 100)
+      : r.status === 200 ? (r.data?._raw !== undefined ? ` respuesta que no es JSON: «${r.data._raw}»` : ` sin texto (fin: ${r.data?.choices?.[0]?.finish_reason || "?"}${msg.reasoning ? ", se le fue en razonar" : ""})`) : "";
+    errors.push(`${p.name} ${p.model}: ${r.status}${why}`);
   }
   if (minWait != null || errors.every(e => / 429/.test(e))) {
     return json({ error: "Límite gratuito alcanzado por ahora.", retry_after: Math.ceil(minWait ?? 30), details: errors }, 429, cors);
@@ -282,7 +295,7 @@ export default {
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.13", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.14", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);
