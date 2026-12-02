@@ -281,11 +281,19 @@ await t("Frases «» y cifras deben estar en el resumen del artículo", () => {
 console.log("Versión 1.7 (consejo)");
 await t("El Worker tiene revisores de otras familias distintas al redactor", async () => {
   const models = []; globalThis.fetch = async (u, o) => { models.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
-  for (const task of ["council_b", "council_c"]) {
+  for (const task of ["council_b", "council_c", "council_d"]) {
     const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), env)).json();
     assert.equal(j.task, task);
   }
-  assert.ok(models.every(m => m !== "openai/gpt-oss-120b")); assert.notEqual(models[0], models[1]);
+  assert.ok(models.every(m => m !== "openai/gpt-oss-120b")); assert.equal(new Set(models).size, 3);
+});
+await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () => {
+  globalThis.fetch = async (u, o) => new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "ok" } }] }), { status: 200 });
+  const env2 = { ...env, MISTRAL_KEY: "m", PROVIDERS: JSON.stringify({ council_e: [{ name: "mistral", url: "https://api.mistral.ai/v1/chat/completions", key: "MISTRAL_KEY", model: "mistral-small-latest", extra: {} }] }) };
+  const h = await (await worker.fetch(req("/api/health"), env2)).json();
+  assert.ok(h.tasks.council_e.length === 1 && h.tasks.council_d.length >= 1);
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env2)).json();
+  assert.equal(j.model, "mistral-small-latest");
 });
 await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", async () => {
   let n = 0; globalThis.fetch = async (u, o) => { n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };

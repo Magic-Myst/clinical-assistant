@@ -13,6 +13,14 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.8: cuarto revisor y consejo ampliable
+
+- Cuarto revisor automático de otra familia (GLM o Mistral por OpenRouter; respaldo: el modelo gratuito disponible).
+- El consejo se arma con las tareas que ofrece el Worker: para sumar un quinto revisor basta agregar `council_e` en la variable `PROVIDERS` de Cloudflare, sin tocar el código. Ejemplo con una clave de Mistral (`MISTRAL_KEY`) o de un proveedor de pago:
+```json
+{ "council_e": [{ "name": "mistral", "url": "https://api.mistral.ai/v1/chat/completions", "key": "MISTRAL_KEY", "model": "mistral-small-latest", "extra": {} }] }
+```
+
 ### Novedades de la versión 1.7: consejo de revisión
 
 - **Tres revisores de familias distintas al redactor** (Qwen, DeepSeek y Llama o Gemma; si un modelo gratuito deja de existir, el Worker pasa al siguiente) revisan cada análisis por separado, sin verse entre sí.

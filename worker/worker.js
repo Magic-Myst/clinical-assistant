@@ -40,6 +40,11 @@ const DEFAULT_PROVIDERS = {
     { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "meta-llama/llama-3.3-70b-instruct:free", extra: {} },
     { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "google/gemma-3-27b-it:free", extra: {} },
   ],
+  council_d: [
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "z-ai/glm-4.7-flash:free", extra: {} },
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "mistralai/mistral-small-3.2-24b-instruct:free", extra: {} },
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
+  ],
   vision_a: [
     { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "qwen/qwen3.8-27b", extra: {} },
     { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "meta-models/muse-spark-open", extra: {} },
@@ -49,7 +54,13 @@ const DEFAULT_PROVIDERS = {
     { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "meta-models/muse-spark-open", extra: {} },
   ],
 };
-const TASKS = Object.keys(DEFAULT_PROVIDERS);
+function allProviders(env) {
+  if (!env.PROVIDERS) return DEFAULT_PROVIDERS;
+  try { const p = JSON.parse(env.PROVIDERS); return Array.isArray(p) ? { ...DEFAULT_PROVIDERS, main: p } : { ...DEFAULT_PROVIDERS, ...p }; }
+  catch { return DEFAULT_PROVIDERS; }
+}
+// Tareas válidas: las predeterminadas más cualquiera que se agregue en la variable PROVIDERS (p. ej. "council_e").
+const tasksOf = env => Object.keys(allProviders(env)).filter(t => /^[a-z_]{3,20}$/.test(t));
 const MAX_IMAGE_CHARS = 1_800_000; // ~1.3 MB por imagen (la página las reduce antes de enviarlas)
 
 const PROXY_HOSTS = new Set(["eutils.ncbi.nlm.nih.gov", "clinicaltrials.gov", "www.ebi.ac.uk", "api.fda.gov", "clinicaltables.nlm.nih.gov", "api-v3.monarchinitiative.org", "wsearch.nlm.nih.gov"]);
@@ -89,13 +100,7 @@ export function parseWait(v) {
 }
 
 function providers(env, task = "main") {
-  let all = DEFAULT_PROVIDERS;
-  if (env.PROVIDERS) {
-    try {
-      const p = JSON.parse(env.PROVIDERS);
-      all = Array.isArray(p) ? { ...DEFAULT_PROVIDERS, main: p } : { ...DEFAULT_PROVIDERS, ...p };
-    } catch { /* se usan los predeterminados */ }
-  }
+  const all = allProviders(env);
   return (all[task] || all.main).filter(p => env[p.key]);
 }
 
@@ -144,7 +149,7 @@ async function handleChat(req, env, cors) {
   }
   if (!messages.length) return json({ error: "Sin mensajes" }, 400, cors);
   if (budget.text > MAX_INPUT_CHARS) return json({ error: "El texto es demasiado largo para el plan gratuito. Resuma el caso." }, 413, cors);
-  const task = TASKS.includes(input.task) ? input.task : "main";
+  const task = tasksOf(env).includes(input.task) ? input.task : "main";
   const maxTokens = Math.min(MAX_OUTPUT_TOKENS, Math.max(200, +input.max_tokens || 2500));
 
   const list = providers(env, task);
@@ -193,8 +198,8 @@ export default {
     if (!safeEqual(req.headers.get("X-Access-Code") || "", env.ACCESS_CODE)) return json({ error: "Código de acceso incorrecto" }, 401, cors);
 
     if (path === "/api/health") {
-      const byTask = Object.fromEntries(TASKS.map(t => [t, providers(env, t).map(p => `${p.name} (${p.model})`)]));
-      return json({ ok: true, version: "1.6", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      const byTask = Object.fromEntries(tasksOf(env).map(t => [t, providers(env, t).map(p => `${p.name} (${p.model})`)]));
+      return json({ ok: true, version: "1.7", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

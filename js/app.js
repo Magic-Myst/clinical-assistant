@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=1.7";
-import { createClient, parseJSONLoose } from "./ai.js?v=1.7";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=1.7";
-import * as P from "./prompts.js?v=1.7";
-import { deidentify } from "./deid.js?v=1.7";
-import { translateQuery, looksSpanish } from "./dict.js?v=1.7";
-import { citationGate, renderMarkdown } from "./markdown.js?v=1.7";
-import { CALCULATORS } from "./calculators.js?v=1.7";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.7";
-import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=1.7";
-import { shrinkImage } from "./images.js?v=1.7";
-export const APP_VERSION = "1.7";
+import { loadSettings, saveSettings } from "./config.js?v=1.8";
+import { createClient, parseJSONLoose } from "./ai.js?v=1.8";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=1.8";
+import * as P from "./prompts.js?v=1.8";
+import { deidentify } from "./deid.js?v=1.8";
+import { translateQuery, looksSpanish } from "./dict.js?v=1.8";
+import { citationGate, renderMarkdown } from "./markdown.js?v=1.8";
+import { CALCULATORS } from "./calculators.js?v=1.8";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.8";
+import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=1.8";
+import { shrinkImage } from "./images.js?v=1.8";
+export const APP_VERSION = "1.8";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -62,7 +62,7 @@ async function refreshStatus() {
     st.textContent = "IA sin activar"; st.className = "status bad"; band.hidden = false; return { ok: false, reason: "codigo" };
   }
   const h = await client.health();
-  if (h.ok) { st.textContent = "IA lista"; st.className = "status ok"; band.hidden = true; }
+  if (h.ok) { st.textContent = "IA lista"; st.className = "status ok"; band.hidden = true; if (h.tasks) setCouncil(h.tasks); }
   else if (h.reason === "codigo") {
     st.textContent = "Código no válido"; st.className = "status bad"; band.hidden = false;
     $("activar-msg").textContent = "El código guardado no funciona. Abra de nuevo su enlace personal o escriba el código.";
@@ -165,7 +165,13 @@ const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrec
 //  - 2 o más revisores coinciden → se corrige automáticamente;
 //  - lo que detectó el código de la página → se corrige si algún revisor propone el arreglo;
 //  - una sola voz → no se toca: se muestra para que el médico decida.
-const COUNCIL = [["verify", "Revisor 1"], ["council_b", "Revisor 2"], ["council_c", "Revisor 3"]];
+// El consejo se arma con las tareas que ofrece el Worker (verify y council_*): agregar un revisor más
+// es solo agregar "council_e" en la variable PROVIDERS de Cloudflare.
+let COUNCIL = [["verify", "Revisor 1"], ["council_b", "Revisor 2"], ["council_c", "Revisor 3"], ["council_d", "Revisor 4"]];
+function setCouncil(tasks) {
+  const t = Object.keys(tasks || {}).filter(k => (k === "verify" || /^council_/.test(k)) && (tasks[k] || []).length).sort();
+  if (t.length) COUNCIL = t.map((k, i) => [k, `Revisor ${i + 1}`]);
+}
 async function reviewAnalysis(content, ctx, onWait) {
   const issues = codeChecks(content, { ...ctx, caseText: [ctx.caseText, ctx.calcs, ctx.memoText].filter(Boolean).join("\n") });
   const user = `CASO ORIGINAL:\n${ctx.caseText}\n\n${ctx.calcs || "CÁLCULOS VERIFICADOS: ninguno"}\n\n${ctx.memoText || "MEMO DE IMAGEN: no hay"}\n\n${P.evidenceBlock(ctx.articles || [])}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
@@ -454,7 +460,7 @@ $("caso-btn").onclick = async () => {
   out.hidden = true; $("caso-seguimiento").hidden = true;
   const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Leyendo las imágenes con dos modelos", "Estructurando el caso", "Buscando evidencia en PubMed",
     "Segunda ronda de búsqueda", "Buscando ensayos clínicos", "Consultando fichas técnicas oficiales", "Calculando la prueba clave", "Voces independientes de la junta",
-    "Junta clínica y plan", "Consejo de revisión: 3 modelos de otras familias", "Verificando citas y cifras"]);
+    "Junta clínica y plan", "Consejo de revisión: modelos de otras familias", "Verificando citas y cifras"]);
   const wait = i => secs => s.note(i, waitText(secs));
 
   try {
@@ -632,7 +638,7 @@ $("deep-btn").onclick = async () => {
   const btn = $("deep-btn"); busy(btn, true, "Investigando…"); $("caso-btn").disabled = true;
   out.hidden = true; $("caso-seguimiento").hidden = true;
   const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Vector de fenotipo sin etiquetas previas", "Traduciendo hallazgos a HPO", "Coincidencia de fenotipos (Monarch)",
-    "Ciclo 1: búsqueda por combinaciones y candidatos", "Ciclo 2", "Ciclo 3", "Auditoría de etiquetas previas", "Consejo de revisión: 3 modelos de otras familias", "Verificando citas y cifras"]);
+    "Ciclo 1: búsqueda por combinaciones y candidatos", "Ciclo 2", "Ciclo 3", "Auditoría de etiquetas previas", "Consejo de revisión: modelos de otras familias", "Verificando citas y cifras"]);
   const wait = i => secs => s.note(i, waitText(secs));
   try {
     s.start(0);
@@ -1056,7 +1062,7 @@ $("aj-probar").onclick = async () => {
   const h = await refreshStatus();
   const t = h.tasks || {};
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Revisa: ${esc((t.verify || []).join(", ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${h.version ? "" : " El Worker tiene una versión anterior: actualícelo para usar la revisión y las imágenes."}`
+    ? `Conexión correcta. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || k + " sin clave").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${h.version ? "" : " El Worker tiene una versión anterior: actualícelo para usar la revisión y las imágenes."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
 };
 $("aj-copiar").onclick = async () => {
