@@ -51,23 +51,31 @@ const DEFAULT_PROVIDERS = {
 };
 
 // Lista de modelos gratuitos de OpenRouter, consultada cada 6 horas (es pública, no gasta cuota).
-let FREE = { until: 0, ids: [] };
-export const _resetFreeCache = () => { FREE = { until: 0, ids: [] }; }; // solo para pruebas
-async function freeModels() {
+let FREE = { until: 0, ids: [], status: "sin consultar" };
+export const _resetFreeCache = () => { FREE = { until: 0, ids: [], status: "sin consultar" }; }; // solo para pruebas
+async function freeModels(env = {}) {
   if (Date.now() < FREE.until) return FREE.ids;
-  FREE.until = Date.now() + 10 * 60e3; // si la consulta falla, se reintenta en 10 minutos (no en cada llamada)
-  try {
-    const j = await (await fetch("https://openrouter.ai/api/v1/models")).json();
-    const ids = (j.data || []).filter(m => m.id.endsWith(":free") || (m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0))
-      .filter(m => m.id !== "openrouter/free" && (m.architecture?.output_modalities || ["text"]).includes("text"))
-      .sort((a, b) => (b.context_length || 0) - (a.context_length || 0)).map(m => m.id);
-    if (ids.length) FREE = { until: Date.now() + 6 * 3600e3, ids };
-  } catch { /* sin lista: se omiten los "free:" y queda openrouter/free */ }
+  FREE.until = Date.now() + 5 * 60e3; // si la consulta falla, se reintenta en 5 minutos (no en cada llamada)
+  for (const url of ["https://openrouter.ai/api/v1/models", "https://openrouter.ai/api/v1/models?output_modalities=text"]) {
+    try {
+      const r = await fetch(url, { headers: { "Accept": "application/json", "User-Agent": "asistente-clinico/1.0",
+        ...(env.OPENROUTER_API_KEY ? { "Authorization": `Bearer ${env.OPENROUTER_API_KEY}` } : {}) } });
+      if (!r.ok) { FREE.status = `OpenRouter respondió ${r.status}`; continue; }
+      const j = await r.json();
+      const all = Array.isArray(j) ? j : (j.data || []);
+      const isFree = m => String(m.id).endsWith(":free") || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0);
+      const ids = all.filter(m => m && m.id && isFree(m) && m.id !== "openrouter/free")
+        .filter(m => { const o = m.architecture?.output_modalities; return !Array.isArray(o) || o.includes("text"); })
+        .sort((a, b) => (b.context_length || 0) - (a.context_length || 0)).map(m => m.id);
+      if (ids.length) { FREE = { until: Date.now() + 6 * 3600e3, ids, status: `${ids.length} modelos gratuitos` }; return ids; }
+      FREE.status = `la lista llegó con ${all.length} modelos, ninguno gratuito`;
+    } catch (e) { FREE.status = "no se pudo leer la lista: " + String(e?.message || e).slice(0, 80); }
+  }
   return FREE.ids;
 }
-async function resolveFree(list) {
+async function resolveFree(list, env) {
   if (!list.some(p => p.model.startsWith("free:"))) return list;
-  const ids = await freeModels(), used = new Set(), out = [];
+  const ids = await freeModels(env), used = new Set(), out = [];
   for (const p of list) {
     if (!p.model.startsWith("free:")) { out.push(p); continue; }
     const re = new RegExp(p.model.slice(5), "i");
@@ -185,7 +193,7 @@ async function handleChat(req, env, cors) {
   const task = tasksOf(env).includes(input.task) ? input.task : "main";
   const maxTokens = Math.min(MAX_OUTPUT_TOKENS, Math.max(200, +input.max_tokens || 2500));
 
-  const list = (await resolveFree(providers(env, task)))
+  const list = (await resolveFree(providers(env, task), env))
     .filter(p => !(p.text && budget.images))                  // los de solo texto no leen imágenes
     .filter(p => !(p.maxChars && budget.text > p.maxChars));  // los de consulta corta no reciben textos largos
   if (!list.length) return json({ error: `No hay proveedor configurado para la tarea "${task}" (revise las claves GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY u OPENROUTER_API_KEY).` }, 503, cors);
@@ -234,8 +242,8 @@ export default {
 
     if (path === "/api/health") {
       const byTask = {};
-      for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t))).map(p => `${p.name} (${p.model})`);
-      return json({ ok: true, version: "1.9", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
+      return json({ ok: true, version: "1.10", openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);
