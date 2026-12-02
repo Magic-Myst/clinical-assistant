@@ -8,6 +8,7 @@ import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources } from "../js/sources.js";
 import worker, { parseWait } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
+import { verifiedCalcs, extractLabs } from "../js/labs.js";
 
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log("  ✔", name); } catch (e) { fail++; console.log("  ✘", name, "\n     ", e.message); } }
@@ -77,6 +78,14 @@ await t("Lee XML de PubMed, excluye retractados y marca erratas", async () => {
   assert.equal(a.level, "eca"); assert.equal(a.doi, "10.1/x"); assert.equal(a.snippet, "It reduced kidney events."); assert.ok(a.flags.includes("fe de erratas publicada"));
   assert.match(P.evidenceBlock(r.articles), /\[PMID:111\] 2024 · Ensayo clínico aleatorizado/);
 });
+
+
+console.log("Cálculos verificados");
+const EJ = `Mujer de 63 años, internada por descontrol glucémico. Laboratorios: glucosa 342 mg/dL, HbA1c 11.8% (hace 8 meses 7.4%), Cr 0.9 mg/dL, TG 280, HDL 38, ALT 52, AST 41, FA 310. Na 134, K 4.1, BUN 22, plaquetas 210.`;
+await t("Extrae valores actuales, no los previos", () => { const L = extractLabs(EJ); assert.equal(L.glu, 342); assert.equal(L.hba1c, 11.8); assert.equal(L.cr, 0.9); assert.equal(L.sex, "F"); assert.equal(L.age, 63); assert.equal(L.na, 134); });
+await t("342 mg/dL NO cumple criterio de EHH y calcula osmolaridad", () => { const c = verifiedCalcs(EJ).join(" "); assert.match(c, /342 mg\/dL = 19 mmol\/L/); assert.match(c, /NO cumple el criterio de glucosa para estado hiperosmolar/); assert.match(c, /Osmolaridad efectiva = .* = 287 mOsm\/kg \(<320\)/); });
+await t("TFGe y FIB-4 desde el texto", () => { const c = verifiedCalcs(EJ).join(" "); assert.match(c, /TFGe CKD-EPI 2021 = \d+/); assert.match(c, /FIB-4 = /); });
+await t("Glucosa 720 sí cumple criterio de glucosa", () => assert.match(verifiedCalcs("glucosa 720 mg/dL, sodio 140").join(" "), /Cumple el criterio de glucosa/));
 
 console.log("Worker");
 const env = { ACCESS_CODE: "abc123", GROQ_API_KEY: "g", OPENROUTER_API_KEY: "o", ALLOWED_ORIGIN: "https://doc.github.io" };

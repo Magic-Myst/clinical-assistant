@@ -1,11 +1,13 @@
-import { loadSettings, saveSettings } from "./config.js";
-import { createClient, parseJSONLoose } from "./ai.js";
-import { createSources, buildQueries } from "./sources.js";
-import * as P from "./prompts.js";
-import { deidentify } from "./deid.js";
-import { translateQuery, looksSpanish } from "./dict.js";
-import { citationGate, renderMarkdown } from "./markdown.js";
-import { CALCULATORS } from "./calculators.js";
+import { loadSettings, saveSettings } from "./config.js?v=1.1";
+import { createClient, parseJSONLoose } from "./ai.js?v=1.1";
+import { createSources, buildQueries } from "./sources.js?v=1.1";
+import * as P from "./prompts.js?v=1.1";
+import { deidentify } from "./deid.js?v=1.1";
+import { translateQuery, looksSpanish } from "./dict.js?v=1.1";
+import { citationGate, renderMarkdown } from "./markdown.js?v=1.1";
+import { CALCULATORS } from "./calculators.js?v=1.1";
+import { calcsBlock } from "./labs.js?v=1.1";
+export const APP_VERSION = "1.1";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -160,8 +162,9 @@ $("caso-btn").onclick = async () => {
     s.done(0, di.removed.length ? "se quitaron: " + di.removed.join(", ") : "sin identificadores detectados");
 
     // 2. Estructura (JSON)
+    const calcs = calcsBlock(di.text);
     s.start(1);
-    const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, user: "CASO:\n" + di.text, json: true, maxTokens: 1600 }, wait(1));
+    const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : ""), json: true, maxTokens: 1600 }, wait(1));
     let st;
     try { st = parseJSONLoose(r1.content); }
     catch { st = { resumen: di.text.slice(0, 1200), diferencial: [], bisagras: [], residuo: [], busquedas: [], preguntas: [] }; }
@@ -200,6 +203,7 @@ $("caso-btn").onclick = async () => {
       "Residuo (no explicado): " + (st.residuo || []).join("; "),
       "Bisagras: " + (st.bisagras || []).map(b => `${b.dato} [${b.estado}] — ${b.por_que}`).join("; "),
       "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500),
+      calcs,
     ].filter(x => x !== null).join("\n");
     const r2 = await client.complete({
       system: P.CORE + "\n\n" + P.CASE_BOARD,
@@ -215,7 +219,8 @@ $("caso-btn").onclick = async () => {
 
     lastCase = { structured, analysis: r2.content, forAI, trials };
     const preguntas = (st.preguntas || []).length ? `<h3>Preguntas sugeridas para completar el caso</h3><ul>${st.preguntas.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : "";
-    show(out, `<div id="caso-imprimible">${res.html}${preguntas}
+    const calcHTML = calcs ? `<h3>Cálculos hechos por la página (no por la IA)</h3><ul>${calcs.split("\n- ").slice(1).map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : "";
+    show(out, `<div id="caso-imprimible">${res.html}${calcHTML}${preguntas}
       <details><summary><strong>Evidencia consultada y ensayos (${ev.articles.length} artículos, ${trials.length} ensayos)</strong></summary>
       ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${trials.length ? '<h3 class="group-title">Ensayos clínicos reclutando</h3>' + trials.map(trialHTML).join("") : ""}
       ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}`);
