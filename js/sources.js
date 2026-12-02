@@ -8,15 +8,15 @@ const EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
 // Nivel GRADE *inicial* según el diseño. No sustituye la evaluación completa
 // (sesgo, inconsistencia, imprecisión, etc.): eso lo hace el médico o la IA con advertencia.
 const LEVELS = [
-  { rank: 1, key: "guia", label: "Guía de práctica clínica", grade: "Guía (evaluar con AGREE II)", match: /practice guideline|^guideline$|consensus development conference/i },
-  { rank: 2, key: "ma", label: "Metaanálisis / revisión sistemática", grade: "⊕⊕⊕⊕ inicial si agrupa ECA", match: /meta-analysis|systematic review/i },
-  { rank: 3, key: "eca", label: "Ensayo clínico aleatorizado", grade: "⊕⊕⊕⊕ inicial", match: /randomized controlled trial|equivalence trial|pragmatic clinical trial/i },
-  { rank: 4, key: "ensayo", label: "Ensayo clínico no aleatorizado", grade: "⊕⊕○○ inicial", match: /^clinical trial/i },
-  { rank: 4, key: "obs", label: "Estudio observacional", grade: "⊕⊕○○ inicial", match: /observational study|comparative study|multicenter study|cohort|validation study|evaluation study/i },
-  { rank: 5, key: "rev", label: "Revisión narrativa", grade: "⊕○○○ (contexto)", match: /^review$|scoping review/i },
-  { rank: 6, key: "caso", label: "Reporte de caso", grade: "⊕○○○", match: /case reports/i },
+  { rank: 1, key: "guia", label: "Guía de práctica clínica", grade: "Guía (evaluar con AGREE II)", ntier: "N0", match: /practice guideline|^guideline$|consensus development conference/i },
+  { rank: 2, key: "ma", label: "Metaanálisis / revisión sistemática", grade: "⊕⊕⊕⊕ inicial si agrupa ECA", ntier: "N1", match: /meta-analysis|systematic review/i },
+  { rank: 3, key: "eca", label: "Ensayo clínico aleatorizado", grade: "⊕⊕⊕⊕ inicial", ntier: "N1", match: /randomized controlled trial|equivalence trial|pragmatic clinical trial/i },
+  { rank: 4, key: "ensayo", label: "Ensayo clínico no aleatorizado", grade: "⊕⊕○○ inicial", ntier: "N3", match: /^clinical trial/i },
+  { rank: 4, key: "obs", label: "Estudio observacional", grade: "⊕⊕○○ inicial", ntier: "N1 solo con ≥2 cohortes; si no N3", match: /observational study|comparative study|multicenter study|cohort|validation study|evaluation study/i },
+  { rank: 5, key: "rev", label: "Revisión narrativa", grade: "⊕○○○ (contexto)", ntier: "contexto, no sostiene recomendación", match: /^review$|scoping review/i },
+  { rank: 6, key: "caso", label: "Reporte de caso", grade: "⊕○○○", ntier: "N3", match: /case reports/i },
 ];
-const OTHER = { rank: 5, key: "otro", label: "Otro diseño", grade: "sin clasificar" };
+const OTHER = { rank: 5, key: "otro", label: "Otro diseño", grade: "sin clasificar", ntier: "N3" };
 
 export function classify(pubTypes) {
   let best = OTHER;
@@ -103,6 +103,7 @@ export function parsePubmedXML(doc) {
       pmid, title, journal, year, doi, pubTypes, retracted, flags,
       authors: authors.join(", ") + (nAuthors > 3 ? " et al." : ""),
       level: lv.key, rank: lv.rank, levelLabel: lv.label, grade: lv.grade,
+      ntier: flags.some(f => /preprint/.test(f)) ? "N3" : lv.ntier,
       snippet: pickSnippet(parts),
       abstract: parts.map(p => (p.label ? p.label + ": " : "") + p.text).join("\n"),
       url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,

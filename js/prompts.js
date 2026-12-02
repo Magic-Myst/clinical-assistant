@@ -25,7 +25,9 @@ REGLAS (siempre activas):
 15. UNIDADES: en México los laboratorios vienen en unidades convencionales (glucosa, creatinina, colesterol en mg/dL). Antes de comparar con un criterio, convierte y escribe ambos valores (glucosa mmol/L = mg/dL ÷ 18; creatinina µmol/L = mg/dL × 88.4). Solo afirma que se cumple un criterio diagnóstico si el valor del paciente realmente lo cumple; si no, dilo ("no cumple criterio de X: glucosa 342 mg/dL = 19 mmol/L").
 16. CAMBIO DE PATRÓN: si una enfermedad crónica estable se descompensa sin causa clara (p. ej. DM2 controlada que se descontrola con pérdida de peso), la descompensación es un hallazgo que exige causa: fármaco, infección, neoplasia (páncreas si hay pérdida de peso, dolor epigástrico o colestasis), endocrinopatía o apego. "Mal apego" es un diagnóstico de exclusión.
 17. ORDEN DEL DIFERENCIAL: ordena por probabilidad Y por gravedad/tratabilidad (lo grave y tratable que no se puede pasar por alto va arriba aunque sea menos probable). No llenes la tabla con entidades que los datos contradicen: menciónalas como descartadas en una línea, con el dato que las descarta.
-18. Sé conciso: tablas cortas y viñetas. Nada de relleno. Dosis de urgencia (insulina IV, potasio, líquidos) solo si la urgencia cumple criterios.`;
+18. SOLO DATOS DEL CASO: usa únicamente lo que dice el caso, los CÁLCULOS VERIFICADOS y el MEMO DE IMAGEN. Un dato que no aparece es DESCONOCIDO: escribe "no reportado". Nunca afirmes que un estudio se hizo, salió normal o que alguien revisó algo si el caso no lo dice.
+19. NIVEL N: el nivel N0–N3 de cada artículo lo fija la lista EVIDENCIA; nunca lo subas.
+20. Sé conciso: tablas cortas y viñetas. Nada de relleno. Dosis de urgencia (insulina IV, potasio, líquidos) solo si la urgencia cumple criterios.`;
 
 // Paso 1 del caso: estructurar y planear búsquedas. Respuesta en JSON.
 export const CASE_STRUCTURE = `TAREA: estructura el caso y planea la búsqueda bibliográfica. NO escribas el plan todavía.
@@ -42,7 +44,7 @@ Responde SOLO con un objeto JSON válido (sin texto fuera de él) con esta forma
  "ensayos": "condition in English for ClinicalTrials.gov, or empty",
  "preguntas": ["datos concretos que conviene pedir al médico y por qué"]
 }
-Máximo 6 entidades en el diferencial (ordenadas según la regla 17, sin entidades que los datos contradicen), 4 búsquedas y 5 preguntas. Incluye al menos una búsqueda para la entidad grave más importante del diferencial. "urgencia" es true solo si los datos cumplen criterios de urgencia (convierte unidades primero). Las búsquedas van en inglés.`;
+Máximo 6 entidades en el diferencial (ordenadas según la regla 17, sin entidades que los datos contradicen), 4 búsquedas y 5 preguntas. La búsqueda 1 es para la primera entidad del diferencial y la búsqueda 2 para la segunda; las otras, para el tratamiento o la bisagra más importante. "urgencia" es true solo si los datos cumplen criterios de urgencia (convierte unidades primero). Las búsquedas van en inglés.`;
 
 // Paso 2 del caso: junta clínica + plan, con la evidencia recuperada.
 export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escribe el análisis en Markdown con exactamente estas secciones:
@@ -53,11 +55,11 @@ export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escri
 Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóstico de entrada; lectura alternativa de marcadores muy alterados. Si no aplica, dilo en una línea.
 ## 3. Diagnóstico diferencial
 Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
-Debajo, una línea "Descartados:" con lo que los datos ya excluyen y por qué.
+Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiado del caso que la descarta»". Si ningún dato del caso la descarta, no la pongas como descartada.
 ## 4. Lo que dice la evidencia
 Viñetas con [PMID:n] y el nivel indicado en la lista (guía, metaanálisis, ECA…). Señala si las guías discrepan entre sí. Señala si el paciente cae fuera de la población estudiada.
 ## 5. Junta clínica
-Una línea de posición + un riesgo que ve cada uno: Arquitecto (mecanismo que unifica), Contrario (¿y si el principal está mal?), Empirista (qué muestra la evidencia), Pragmático (qué se puede hacer esta semana en México), Minimalista (qué suspender o simplificar), Centinela (qué dato pendiente invertiría la recomendación). Deben discrepar en algo real. Cierra con: Convergencia · Tensión central · Punto ciego.
+Una línea de posición + un riesgo que ve cada uno (si hay MEMO DE IMAGEN, el Arquitecto y el Empirista deben referirse a él; lo marcado "verificar" no es un hallazgo firme): Arquitecto (mecanismo que unifica), Contrario (¿y si el principal está mal?), Empirista (qué muestra la evidencia), Pragmático (qué se puede hacer esta semana en México), Minimalista (qué suspender o simplificar), Centinela (qué dato pendiente invertiría la recomendación). Deben discrepar en algo real. Cierra con: Convergencia · Tensión central · Punto ciego.
 ## 6. Plan
 Si hay bisagras pendientes, árbol: DECISIÓN: [dato] → SI [resultado A] → … / SI [resultado B] → … / MIENTRAS TANTO → intervención concreta, objetivo, cuándo reevaluar, y por qué no altera la prueba pendiente. Incluye: estudios en orden (primero lo tratable y urgente), tratamiento farmacológico y no farmacológico con su respaldo, metas, monitoreo con umbrales de acción, interconsultas necesarias.
 ## 7. Curso esperado y alarmas
@@ -69,16 +71,20 @@ Confianza | Cambiaría si | Base.
 Escribe las 9 secciones completas; sé breve en 1, 2 y 5 para que alcance el espacio.`;
 
 // Seguimiento: dato nuevo sobre un caso ya analizado.
-export const CASE_UPDATE = `TAREA: llegó información nueva sobre un caso ya analizado. Escribe en Markdown:
+export const CASE_UPDATE = `TAREA: llegó información nueva sobre un caso ya analizado. No rehagas todo: cambia solo lo que el dato nuevo toca. Markdown:
+## Dato nuevo
+Qué es, qué bisagra o hipótesis resuelve y qué decisión afecta.
 ## Qué cambia
-Qué hipótesis suben, bajan o se descartan, con el dato que lo justifica. Si una respuesta a tratamiento no coincide con lo esperado en la evidencia, señálalo como residuo, no se lo atribuyas sin más al fármaco.
+Viñetas "antes → ahora | por qué (dato + fuente)". Si un resultado negativo elimina la hipótesis principal, dilo y propone el siguiente paso diagnóstico. Si es un valor previo de un parámetro, calcula la tendencia. Si es una respuesta a tratamiento, compárala con lo esperado según la EVIDENCIA; si es mayor, menor o contraria, es residuo: nombra otra posible causa.
+## Qué no cambia
+Viñetas breves con el porqué.
 ## Plan actualizado
-Solo las partes del plan que cambian, en el mismo formato de árbol si aún hay bisagras.
+Solo las ramas que cambian, en formato de árbol si aún hay bisagras.
 ## Sigue pendiente
 Lista breve.
 ## Confianza global
 Confianza | Cambiaría si | Base.
-Si la pregunta nueva es solo una duda puntual, respóndela directamente con el mismo rigor.`;
+Si es solo una duda puntual, respóndela directamente con el mismo rigor.`;
 
 // Síntesis de literatura (modo M2/M3 del skill).
 export const EVIDENCE_SYNTHESIS = `TAREA: sintetiza la EVIDENCIA para la PREGUNTA del médico. No recomiendes tratamiento para un paciente concreto: describe lo que dicen los estudios y las guías. Markdown con estas secciones:
@@ -111,7 +117,7 @@ export const TRANSLATE_QUERY = `Convierte la petición del médico (en español)
 export function evidenceBlock(items) {
   if (!items.length) return "EVIDENCIA: (no se recuperaron artículos; dilo explícitamente)";
   return "EVIDENCIA (únicas fuentes citables):\n" + items.map(a =>
-    `[PMID:${a.pmid}] ${a.year} · ${a.levelLabel}${a.flags.length ? " · " + a.flags.join(", ") : ""} · ${a.title} — ${a.snippet}`
+    `[PMID:${a.pmid}] ${a.year} · ${a.levelLabel} · nivel máx. ${a.ntier}${a.flags.length ? " · " + a.flags.join(", ") : ""} · ${a.title} — ${a.snippet}`
   ).join("\n");
 }
 
@@ -121,3 +127,27 @@ export function trialsBlock(trials) {
     `${t.nct} · ${t.phase || "fase N/D"} · ${t.status} · ${t.countries.slice(0, 6).join(", ") || "sin países"} · ${t.title}`
   ).join("\n");
 }
+
+// ---------- Imágenes (P2b del skill): dos lectores independientes ----------
+export const VISION_READ = `Eres un lector de imágenes médicas que redacta un memo descriptivo para un médico. NO diagnosticas: describes.
+Responde SOLO con JSON válido:
+{"identificadores": false, "identificadores_detalle": "", "modalidad": "", "region": "", "lateralidad": "", "calidad": "buena|regular|mala y por qué",
+ "hallazgos": [{"hallazgo": "", "localizacion": "", "certeza": "alta|media|baja"}],
+ "no_evaluable": ["qué no se puede valorar con esta imagen"], "limitaciones": [""]}
+Reglas: "identificadores" es true si se lee un nombre, número de expediente, fecha de nacimiento o institución; no los repitas. Orden de revisión según modalidad: ECG → frecuencia, ritmo, eje, PR, QRS, QT, ST/T, patrón. Radiografía de tórax → vía aérea, pulmones, pleura, corazón/mediastino, huesos, partes blandas. TC/RM → estructuras por sistema visibles. Ultrasonido → ecogenicidad, estructura, órgano. Piel/dermatoscopia → ABCDE, patrón, vasos. Laboratorio impreso → transcribe cada análisis con valor, unidad y rango, y marca los fuera de rango. Fondo de ojo → disco, mácula, vasos. Máximo 6 hallazgos, el más importante primero. Si algo no se ve con claridad, ponlo en certeza baja o en no_evaluable; no adivines. En una foto, color, escala y textura no son confiables: dilo en limitaciones. Escribe en español.`;
+
+export const VISION_COMPARE = `Te doy dos lecturas independientes (A y B) de la misma imagen médica, hechas por modelos distintos. Compáralas sin agregar hallazgos propios.
+Responde SOLO con JSON válido:
+{"modalidad": "", "concordantes": ["hallazgos que ambas lecturas describen de forma compatible"], "discordantes": [{"a": "lo que dice A (o 'no lo menciona')", "b": "lo que dice B (o 'no lo menciona')"}], "limitaciones": ["unión de limitaciones relevantes"]}
+Un hallazgo que solo una lectura menciona es discordante. Valores de laboratorio transcritos distintos son discordantes. Escribe en español.`;
+
+// ---------- Revisor (P7 del skill): otro modelo, lista de verificación cerrada ----------
+export const VERIFY = `Eres un revisor de calidad clínica. Recibes el CASO ORIGINAL, los CÁLCULOS VERIFICADOS, el MEMO DE IMAGEN (si hay), los PROBLEMAS DETECTADOS POR LA PÁGINA y un ANÁLISIS escrito por otro modelo. Busca SOLO estos errores en el ANÁLISIS:
+1. dato_inventado: un resultado, estudio, antecedente o hecho del paciente que NO está en el caso ni en los cálculos ni en el memo (ej. "lactato normal" si el caso no lo dice).
+2. termino_incorrecto: un término médico usado con un significado equivocado (ej. llamar "Mallory-Weiss" a una obstrucción biliar).
+3. contradice_calculo: algo que contradice los CÁLCULOS VERIFICADOS.
+4. urgencia_sin_criterio: alerta o manejo de urgencia sin que los datos cumplan criterios.
+5. recomendacion_debil: un tratamiento recomendado como establecido sin respaldo de guía (ej. suplementos como "N0").
+Incluye también cada PROBLEMA DETECTADO POR LA PÁGINA.
+Responde SOLO con JSON válido: {"problemas": [{"tipo": "", "cita": "frase EXACTA copiada del análisis, 5 a 25 palabras", "explicacion": "breve", "reemplazo": "texto que sustituye a la cita, corregido; vacío para borrarla"}]}
+Máximo 8 problemas, los más graves primero. Si no hay problemas: {"problemas": []}. No marques como error lo que sí está en el caso. Escribe en español.`;

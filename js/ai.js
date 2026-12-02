@@ -15,7 +15,7 @@ export function createClient(getSettings) {
   async function viaProxy(url) {
     if (!base()) throw new Error("Sin Worker configurado");
     const r = await timed(`${base()}/api/proxy?url=${encodeURIComponent(url)}`, { headers: headers() }, 30000);
-    if (r.status === 401) throw new Error("Código de acceso incorrecto (Ajustes)");
+    if (r.status === 401) throw new Error("El código de acceso no es válido.");
     if (!r.ok) throw new Error(`Proxy ${r.status}`);
     return r.text();
   }
@@ -36,17 +36,19 @@ export function createClient(getSettings) {
   }
 
   // Llamada a la IA. Si el plan gratuito está saturado, espera lo que pida el proveedor y reintenta.
-  async function chat({ system, user, json = false, maxTokens = 2500, partial = "" }, onWait = () => {}) {
-    if (!base()) throw new Error("La IA no está configurada. Abra Ajustes y escriba la dirección del Worker.");
-    const messages = [{ role: "system", content: system }, { role: "user", content: user }];
+  async function chat({ system, user, json = false, maxTokens = 2500, partial = "", task = "main", images = [] }, onWait = () => {}) {
+    if (!base()) throw new Error("La IA no está configurada.");
+    const userContent = images.length
+      ? [{ type: "text", text: user }, ...images.map(url => ({ type: "image_url", image_url: { url } }))] : user;
+    const messages = [{ role: "system", content: system }, { role: "user", content: userContent }];
     if (partial) messages.push({ role: "assistant", content: partial },
       { role: "user", content: "Tu respuesta se cortó. Continúa EXACTAMENTE desde donde quedó, sin repetir nada de lo anterior y sin encabezado introductorio. Termina todas las secciones que falten." });
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await timed(`${base()}/api/chat`, {
         method: "POST", headers: headers(),
-        body: JSON.stringify({ messages, json, max_tokens: maxTokens }),
+        body: JSON.stringify({ messages, json, max_tokens: maxTokens, task }),
       }, 120000);
-      if (r.status === 401) throw new Error("Código de acceso incorrecto. Revíselo en Ajustes.");
+      if (r.status === 401) throw Object.assign(new Error("El código de acceso no es válido. Abra de nuevo su enlace personal."), { code: 401 });
       const data = await r.json().catch(() => ({}));
       if (r.ok && data.content) return data;
       if (r.status === 429 && attempt < 2) {

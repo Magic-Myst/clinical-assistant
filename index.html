@@ -4,57 +4,122 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Apoyo a la decisión clínica para medicina interna: análisis de casos con evidencia de PubMed, novedades y calculadoras.">
   <title>Asistente Clínico</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23155e75'/><path d='M42 20h16v22h22v16H58v22H42V58H20V42h22z' fill='white'/></svg>">
-  <link rel="stylesheet" href="css/styles.css?v=1.1">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23234a32'/><path d='M42 20h16v22h22v16H58v22H42V58H20V42h22z' fill='%23f3eedc'/></svg>">
+  <link rel="preload" href="fonts/hanken-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/vollkorn-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css?v=1.2">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">
-      <h1>Asistente Clínico</h1>
-      <p class="sub">Apoyo a la decisión para medicina interna · evidencia en vivo de PubMed y ClinicalTrials.gov</p>
+  <header class="bar">
+    <div class="container bar-inner">
+      <a class="wordmark" href="#caso" aria-label="Asistente Clínico, inicio">Asistente Clínico</a>
+      <p id="status" class="status" role="status">Revisando conexión…</p>
     </div>
-    <div id="status" class="status" role="status">Revisando conexión…</div>
+    <nav class="container tabs" role="tablist" aria-label="Secciones">
+      <button type="button" role="tab" id="t-caso" data-tab="caso" aria-controls="tab-caso" aria-selected="true">Analizar caso</button>
+      <button type="button" role="tab" id="t-evidencia" data-tab="evidencia" aria-controls="tab-evidencia" aria-selected="false">Buscar evidencia</button>
+      <button type="button" role="tab" id="t-novedades" data-tab="novedades" aria-controls="tab-novedades" aria-selected="false">Novedades</button>
+      <button type="button" role="tab" id="t-calc" data-tab="calc" aria-controls="tab-calc" aria-selected="false">Calculadoras</button>
+      <button type="button" role="tab" id="t-ajustes" data-tab="ajustes" aria-controls="tab-ajustes" aria-selected="false" class="tab-quiet">Ajustes</button>
+    </nav>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="caso" aria-selected="true">🩺 Analizar caso</button>
-    <button role="tab" data-tab="evidencia">📚 Buscar evidencia</button>
-    <button role="tab" data-tab="novedades">🆕 Novedades</button>
-    <button role="tab" data-tab="calc">🧮 Calculadoras</button>
-    <button role="tab" data-tab="ajustes" class="tab-small">⚙️ Ajustes</button>
-  </nav>
+  <!-- Activación de la IA: solo aparece si este navegador aún no tiene el código -->
+  <section id="activar" class="band" hidden aria-labelledby="activar-h">
+    <div class="container activar-inner">
+      <div>
+        <h2 id="activar-h">Active la inteligencia artificial</h2>
+        <p>Abra el enlace personal que le enviaron, o escriba aquí su código una sola vez.</p>
+      </div>
+      <form id="activar-form" class="inline-form">
+        <label class="visually-hidden" for="activar-codigo">Código de acceso</label>
+        <input id="activar-codigo" name="codigo" type="password" autocomplete="current-password" placeholder="Código de acceso">
+        <button type="submit" class="btn btn-primary">Activar</button>
+      </form>
+      <p id="activar-msg" class="activar-msg" role="alert"></p>
+    </div>
+  </section>
 
-  <main>
+  <main class="container">
     <!-- ============ ANALIZAR CASO ============ -->
-    <section id="tab-caso" class="panel" role="tabpanel">
-      <h2>Analizar un caso</h2>
-      <p class="hint">Escriba el caso como lo presentaría en una sesión clínica: edad, sexo, motivo, evolución, antecedentes, medicamentos, exploración y laboratorios con sus valores (y valores previos si los tiene).</p>
-      <textarea id="caso-texto" rows="10" placeholder="Ejemplo: Hombre de 58 años con DM2 de 12 años de evolución, HbA1c 9.1% (hace 6 meses 7.8%), TFGe 52, albúmina/creatinina 180 mg/g, TG 310, HDL 34, cintura 108 cm. Toma metformina 850 mg c/12 h, glibenclamida 5 mg/día, losartán 50 mg/día…"></textarea>
-      <div class="row">
-        <button class="link" id="caso-ejemplo" type="button">Cargar un caso de ejemplo</button>
-        <span class="counter" id="caso-contador"></span>
+    <section id="tab-caso" class="panel" role="tabpanel" aria-labelledby="t-caso">
+      <div class="panel-head">
+        <h1>Analizar un caso</h1>
+        <p class="lead">Escriba el caso como lo presentaría en sesión clínica. La página busca la evidencia, reúne la junta clínica y revisa el resultado antes de mostrarlo.</p>
       </div>
-      <label class="check big"><input type="checkbox" id="caso-privacidad"> Confirmo que no escribí nombre, expediente, CURP ni otros datos que identifiquen al paciente.</label>
-      <button class="primary" id="caso-btn" type="button">Analizar caso</button>
+
+      <div class="case-grid">
+        <div class="case-main">
+          <div class="field-head">
+            <label for="caso-texto">El caso</label>
+            <button class="link" id="caso-ejemplo" type="button">Cargar un caso de ejemplo</button>
+          </div>
+          <textarea id="caso-texto" name="caso" rows="9" placeholder="Hombre de 58 años con DM2 de 12 años de evolución, HbA1c 9.1% (hace 6 meses 7.8%), TFGe 52…"></textarea>
+          <p class="counter num" id="caso-contador"></p>
+
+          <div class="images">
+            <div class="field-head">
+              <span class="label">Imágenes, opcional</span>
+              <span class="hint">ECG, hoja de laboratorio, radiografía o lesión de piel; hasta 2</span>
+            </div>
+            <ul id="img-lista" class="img-list"></ul>
+            <label class="btn btn-quiet file-btn" for="img-input">Agregar imagen</label>
+            <input id="img-input" type="file" accept="image/jpeg,image/png,image/webp" multiple class="visually-hidden">
+            <p class="note">Antes de subirla, recorte el nombre del paciente, el número de expediente y cualquier otro dato que lo identifique.</p>
+          </div>
+
+          <label class="check"><input type="checkbox" id="caso-privacidad"> <span>Confirmo que no escribí ni subí nombre, expediente, CURP ni otros datos que identifiquen al paciente.</span></label>
+
+          <div class="actions-row">
+            <button class="btn btn-primary" id="caso-btn" type="button">Analizar caso</button>
+            <span class="hint">Tarda de 2 a 4 minutos.</span>
+          </div>
+        </div>
+
+        <aside class="case-aside" aria-label="Qué incluir">
+          <h2>Conviene incluir</h2>
+          <ul class="ruled">
+            <li>Edad y sexo</li>
+            <li>Motivo y cronología</li>
+            <li>Antecedentes y exposiciones, también las de trabajos previos</li>
+            <li>Medicamentos con dosis</li>
+            <li>Exploración física</li>
+            <li>Laboratorios con su valor actual y, si los tiene, los previos</li>
+            <li>Lo que ya se descartó y con qué estudio</li>
+          </ul>
+        </aside>
+      </div>
+
       <ol id="caso-pasos" class="steps" hidden></ol>
-      <div id="caso-resultado" class="result" hidden></div>
-      <div id="caso-seguimiento" class="followup" hidden>
-        <h3>¿Hay un dato nuevo o una pregunta de seguimiento?</h3>
-        <textarea id="seg-texto" rows="4" placeholder="Ej.: Llegó el péptido C: 0.4 ng/mL. ¿Cambia el plan?"></textarea>
-        <button class="primary" id="seg-btn" type="button">Actualizar análisis</button>
-        <div id="seg-resultado" class="result" hidden></div>
-      </div>
+      <article id="caso-resultado" class="result" hidden></article>
+
+      <section id="caso-seguimiento" class="followup" hidden aria-labelledby="seg-h">
+        <h2 id="seg-h">Dato nuevo o pregunta de seguimiento</h2>
+        <label class="visually-hidden" for="seg-texto">Dato nuevo o pregunta</label>
+        <textarea id="seg-texto" name="seguimiento" rows="4" placeholder="Llegó el péptido C: 0.4 ng/mL. ¿Cambia el plan?"></textarea>
+        <div class="actions-row">
+          <button class="btn btn-primary" id="seg-btn" type="button">Actualizar análisis</button>
+        </div>
+        <article id="seg-resultado" class="result" hidden></article>
+      </section>
     </section>
 
     <!-- ============ BUSCAR EVIDENCIA ============ -->
-    <section id="tab-evidencia" class="panel" role="tabpanel" hidden>
-      <h2>Buscar evidencia</h2>
-      <p class="hint">Escriba el tema o la pregunta en español. La página la traduce al inglés para PubMed y ordena los resultados por nivel de evidencia: guías, metaanálisis, ensayos aleatorizados y luego lo demás.</p>
-      <input id="ev-texto" type="text" placeholder="Ej.: agonistas GLP-1 en enfermedad renal crónica diabética">
-      <div class="row wrap">
+    <section id="tab-evidencia" class="panel" role="tabpanel" aria-labelledby="t-evidencia" hidden>
+      <div class="panel-head">
+        <h1>Buscar evidencia</h1>
+        <p class="lead">Escriba el tema en español. La búsqueda se hace en PubMed en inglés y los resultados se ordenan por nivel: guías, metaanálisis, ensayos aleatorizados y lo demás.</p>
+      </div>
+      <form id="ev-form" class="search-form">
+        <label class="visually-hidden" for="ev-texto">Tema o pregunta</label>
+        <input id="ev-texto" name="tema" type="text" placeholder="Agonistas GLP-1 en enfermedad renal crónica diabética">
+        <button class="btn btn-primary" id="ev-btn" type="submit">Buscar</button>
+      </form>
+      <div class="filters">
         <label>Enfoque
-          <select id="ev-enfoque">
+          <select id="ev-enfoque" name="enfoque">
             <option value="tratamiento">Tratamiento</option>
             <option value="diagnostico">Diagnóstico</option>
             <option value="pronostico">Pronóstico</option>
@@ -62,76 +127,102 @@
           </select>
         </label>
         <label>Publicados en los últimos
-          <select id="ev-anios"><option>3</option><option selected>5</option><option>10</option></select> años
+          <select id="ev-anios" name="anios"><option>3</option><option selected>5</option><option>10</option></select> años
         </label>
       </div>
-      <button class="primary" id="ev-btn" type="button">Buscar</button>
       <div id="ev-query" class="query-box" hidden>
-        <label>Búsqueda enviada a PubMed (en inglés; puede corregirla):
-          <input id="ev-query-input" type="text">
-        </label>
-        <button class="secondary" id="ev-rebuscar" type="button">Buscar de nuevo con esta búsqueda</button>
+        <label for="ev-query-input">Búsqueda enviada a PubMed, en inglés. Puede corregirla:</label>
+        <div class="inline-form">
+          <input id="ev-query-input" name="query" type="text">
+          <button class="btn btn-quiet" id="ev-rebuscar" type="button">Buscar de nuevo</button>
+        </div>
       </div>
       <div id="ev-estado" class="notice" hidden></div>
       <div id="ev-resultados"></div>
-      <div id="ev-ia-zona" hidden>
-        <button class="primary" id="ev-ia-btn" type="button">Resumir y comparar estos estudios con IA</button>
-        <div id="ev-ia-resultado" class="result" hidden></div>
+      <div id="ev-ia-zona" class="ai-zone" hidden>
+        <button class="btn btn-primary" id="ev-ia-btn" type="button">Resumir y comparar con IA</button>
+        <article id="ev-ia-resultado" class="result" hidden></article>
       </div>
     </section>
 
     <!-- ============ NOVEDADES ============ -->
-    <section id="tab-novedades" class="panel" role="tabpanel" hidden>
-      <h2>¿Qué hay de nuevo?</h2>
-      <p class="hint">Guías, metaanálisis y ensayos publicados recientemente, ensayos clínicos reclutando (primero los que tienen sede en México) y preprints. Los preprints no han pasado revisión por pares.</p>
-      <input id="nov-texto" type="text" placeholder="Ej.: tratamiento de MASLD / hígado graso metabólico">
-      <button class="primary" id="nov-btn" type="button">Buscar novedades</button>
+    <section id="tab-novedades" class="panel" role="tabpanel" aria-labelledby="t-novedades" hidden>
+      <div class="panel-head">
+        <h1>Qué hay de nuevo</h1>
+        <p class="lead">Guías, metaanálisis y ensayos de los últimos dos años, ensayos que están reclutando (primero los que tienen sede en México) y preprints, que aún no pasan revisión por pares.</p>
+      </div>
+      <form id="nov-form" class="search-form">
+        <label class="visually-hidden" for="nov-texto">Tema</label>
+        <input id="nov-texto" name="tema" type="text" placeholder="Tratamiento de MASLD, hígado graso metabólico">
+        <button class="btn btn-primary" id="nov-btn" type="submit">Buscar novedades</button>
+      </form>
       <div id="nov-query" class="query-box" hidden></div>
       <div id="nov-estado" class="notice" hidden></div>
       <div id="nov-resultados"></div>
-      <div id="nov-ia-zona" hidden>
-        <button class="primary" id="nov-ia-btn" type="button">Resumir las novedades con IA</button>
-        <div id="nov-ia-resultado" class="result" hidden></div>
+      <div id="nov-ia-zona" class="ai-zone" hidden>
+        <button class="btn btn-primary" id="nov-ia-btn" type="button">Resumir las novedades con IA</button>
+        <article id="nov-ia-resultado" class="result" hidden></article>
       </div>
     </section>
 
     <!-- ============ CALCULADORAS ============ -->
-    <section id="tab-calc" class="panel" role="tabpanel" hidden>
-      <h2>Calculadoras clínicas</h2>
-      <p class="hint">Funcionan sin internet y sin IA. El resultado se actualiza mientras escribe.</p>
+    <section id="tab-calc" class="panel" role="tabpanel" aria-labelledby="t-calc" hidden>
+      <div class="panel-head">
+        <h1>Calculadoras</h1>
+        <p class="lead">Funcionan sin internet y sin IA. El resultado aparece mientras escribe.</p>
+      </div>
       <div id="calc-lista"></div>
     </section>
 
     <!-- ============ AJUSTES ============ -->
-    <section id="tab-ajustes" class="panel" role="tabpanel" hidden>
-      <h2>Ajustes</h2>
-      <p class="hint">Se guardan solo en este navegador.</p>
-      <label>Dirección del Worker (Cloudflare)
-        <input id="aj-worker" type="url" placeholder="https://asistente-clinico.su-usuario.workers.dev">
-      </label>
-      <label>Código de acceso
-        <input id="aj-codigo" type="password" autocomplete="current-password">
-      </label>
-      <label>País para priorizar ensayos clínicos (en inglés)
-        <input id="aj-pais" type="text" placeholder="Mexico">
-      </label>
-      <div class="row wrap">
-        <button class="primary" id="aj-guardar" type="button">Guardar</button>
-        <button class="secondary" id="aj-probar" type="button">Probar conexión</button>
+    <section id="tab-ajustes" class="panel" role="tabpanel" aria-labelledby="t-ajustes" hidden>
+      <div class="panel-head">
+        <h1>Ajustes</h1>
+        <p class="lead">Normalmente no hace falta tocar nada aquí: el enlace personal configura todo.</p>
       </div>
-      <div id="aj-estado" class="notice" hidden></div>
-      <details class="about">
-        <summary>Acerca de esta herramienta</summary>
-        <p>Basada en el skill <em>clinical-assistant</em> v7.0 (licencia CC-BY-4.0), adaptada para funcionar con modelos de IA gratuitos. Las búsquedas son en vivo en PubMed (NCBI), ClinicalTrials.gov y Europe PMC. La IA solo puede citar artículos que la página recuperó; cualquier otra cita se elimina automáticamente.</p>
-        <p>Antes de enviar texto a la IA, la página elimina CURP, RFC, teléfonos, correos, números de expediente y nombres precedidos de "Sr./Sra./paciente". No es infalible: no escriba datos identificables.</p>
-      </details>
+      <div class="settings">
+        <label for="aj-codigo">Código de acceso</label>
+        <input id="aj-codigo" name="codigo" type="password" autocomplete="current-password">
+        <label for="aj-pais">País para priorizar ensayos clínicos, en inglés</label>
+        <input id="aj-pais" name="pais" type="text" placeholder="Mexico">
+        <details class="advanced">
+          <summary>Avanzado</summary>
+          <label for="aj-worker">Dirección del Worker de Cloudflare</label>
+          <input id="aj-worker" name="worker" type="url">
+        </details>
+        <div class="actions-row">
+          <button class="btn btn-primary" id="aj-guardar" type="button">Guardar</button>
+          <button class="btn btn-quiet" id="aj-probar" type="button">Probar conexión</button>
+        </div>
+        <div id="aj-estado" class="notice" hidden></div>
+
+        <div class="personal-link">
+          <h2>Enlace personal</h2>
+          <p>Con este enlace la página queda lista en cualquier computadora o celular, sin escribir nada. Envíelo solo a quien vaya a usarla y guárdelo en favoritos.</p>
+          <div class="inline-form">
+            <label class="visually-hidden" for="aj-enlace">Enlace personal</label>
+            <input id="aj-enlace" name="enlace" type="text" readonly>
+            <button class="btn btn-quiet" id="aj-copiar" type="button">Copiar enlace</button>
+          </div>
+        </div>
+
+        <details class="about">
+          <summary>Acerca de esta herramienta</summary>
+          <p>Basada en el skill clinical-assistant v7.0 (licencia CC-BY-4.0), adaptada a modelos de IA gratuitos. Las búsquedas son en vivo en PubMed, ClinicalTrials.gov y Europe PMC. Un segundo modelo revisa cada análisis y la página comprueba citas, cálculos y datos; lo que no se pudo corregir se marca.</p>
+          <p>Antes de enviar texto a la IA, la página elimina CURP, RFC, teléfonos, correos, números de expediente y nombres precedidos de Sr., Sra. o paciente. No es infalible: no escriba datos identificables.</p>
+        </details>
+      </div>
     </section>
   </main>
 
-  <footer class="draft">
-    <strong>Borrador de apoyo a la decisión clínica.</strong> No es un diagnóstico ni una prescripción, y no sustituye el juicio del médico tratante. Verifique dosis y umbrales en la guía o la información para prescribir vigente. <span class="ver">Versión 1.1</span>
+  <footer class="foot">
+    <div class="container">
+      <p><strong>Borrador de apoyo a la decisión clínica.</strong> No es un diagnóstico ni una prescripción y no sustituye el juicio del médico tratante. Verifique dosis y umbrales en la guía o la información para prescribir vigente.</p>
+      <p class="ver">Versión 1.2</p>
+    </div>
   </footer>
 
-  <script type="module" src="js/app.js?v=1.1"></script>
+  <noscript><p class="container">Esta herramienta necesita JavaScript activado.</p></noscript>
+  <script type="module" src="js/app.js?v=1.2"></script>
 </body>
 </html>

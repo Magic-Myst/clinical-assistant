@@ -13,6 +13,17 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.2
+
+- **Enlace personal:** la dirección del Worker ya viene en el código. Basta abrir una vez `https://magic-myst.github.io/clinical-assistant/#k=SU-CODIGO` en cualquier computadora o celular: el código se guarda y desaparece de la barra de direcciones. En **Ajustes → Enlace personal** está el botón para copiarlo.
+- **Revisión en tres capas (fase P7 del skill):**
+  1. La página comprueba con código las citas (PMID/NCT), los cálculos (osmolaridad, conversiones, TFGe, FIB-4 a partir del texto), el nivel N de cada artículo y que todo "Descartado" cite textualmente un dato del caso.
+  2. Un **segundo modelo de otra familia** (Qwen en Groq) revisa el análisis buscando datos inventados, términos mal usados, contradicciones con los cálculos, urgencias sin criterio y recomendaciones sin respaldo. Sus correcciones se aplican solo si la frase existe, y quedan **resaltadas**.
+  3. Lo que no se pudo corregir aparece en "Revisión automática" como **por verificar**.
+- **Imágenes con doble lectura (P2b):** ECG, hojas de laboratorio, radiografías o fotos clínicas (hasta 2). Dos modelos de visión distintos las describen por separado; la página muestra lo que coincide y marca lo que no coincide para que el médico lo revise. Si la imagen muestra datos del paciente, el análisis se detiene.
+- **Seguimiento (P8):** el dato nuevo solo cambia lo que toca y se presenta como "antes → ahora".
+- **Diseño nuevo** (Hallmark, tema Garden): letra de 20 px, tipografías alojadas en el propio sitio (no se consulta a Google).
+
 ### Protecciones del skill que conserva
 
 - **Filtro de citas:** la IA solo puede citar artículos que la página recuperó. Cualquier PMID o NCT que no venga de la búsqueda se elimina automáticamente y se marca en rojo. Así se evita la falla más peligrosa: las referencias inventadas.
@@ -60,6 +71,12 @@ Se necesitan 3 cuentas: **Groq** (la IA), **Cloudflare** (guarda las claves) y *
 3. Vaya a **Settings → Pages → Source: Deploy from a branch → Branch: `main` / `(root)` → Save**.
 4. En 1 o 2 minutos la página estará en `https://su-usuario.github.io/asistente-clinico/`.
 
+### Actualizar el Worker (cuando cambie `worker/worker.js`)
+1. En Cloudflare abra el Worker → **Edit code**.
+2. Abra `https://raw.githubusercontent.com/Magic-Myst/clinical-assistant/main/worker/worker.js`, copie todo (Ctrl+A, Ctrl+C) y péguelo en el editor reemplazando todo.
+3. **Deploy**. Las variables y secretos se conservan.
+4. Para la segunda lectura de imágenes y el respaldo de texto agregue el secreto `OPENROUTER_API_KEY`.
+
 ### 5. Conectar y probar
 1. Abra la página y vaya a **⚙️ Ajustes**.
 2. Pegue la dirección del Worker, escriba el `ACCESS_CODE`, dé clic en **Guardar** y luego en **Probar conexión**.
@@ -70,14 +87,15 @@ Se necesitan 3 cuentas: **Groq** (la IA), **Cloudflare** (guarda las claves) y *
 
 ## Mantenimiento
 
-**Si un modelo deja de funcionar** (los proveedores cambian sus modelos gratuitos), no hace falta tocar el código. En Cloudflare agregue la variable `PROVIDERS` con este formato y ajuste el campo `model`:
+**Si un modelo deja de funcionar** (los proveedores cambian sus modelos gratuitos), no hace falta tocar el código. En Cloudflare agregue la variable `PROVIDERS` y ajuste el campo `model` de la tarea que falle (`main` redacta, `verify` revisa, `vision_a` y `vision_b` leen imágenes). Solo hace falta poner las tareas que cambian:
 
 ```json
-[
-  {"name":"groq","url":"https://api.groq.com/openai/v1/chat/completions","key":"GROQ_API_KEY","model":"openai/gpt-oss-120b","extra":{"reasoning_effort":"low"}},
-  {"name":"openrouter","url":"https://openrouter.ai/api/v1/chat/completions","key":"OPENROUTER_API_KEY","model":"openrouter/free","extra":{}}
-]
+{
+  "verify":   [{"name":"groq","url":"https://api.groq.com/openai/v1/chat/completions","key":"GROQ_API_KEY","model":"qwen/qwen3.8-27b","extra":{}}],
+  "vision_a": [{"name":"groq","url":"https://api.groq.com/openai/v1/chat/completions","key":"GROQ_API_KEY","model":"qwen/qwen3.8-27b","extra":{}}]
+}
 ```
+En **Ajustes → Probar conexión** la página muestra qué modelo usa cada tarea.
 
 Sirve cualquier proveedor compatible con el formato de OpenAI: agregue su clave como secreto con el nombre que ponga en `key`. Los modelos disponibles están en <https://console.groq.com/docs/models>.
 

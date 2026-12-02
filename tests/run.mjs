@@ -9,6 +9,7 @@ import { buildQueries, classify, createSources } from "../js/sources.js";
 import worker, { parseWait } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
 import { verifiedCalcs, extractLabs } from "../js/labs.js";
+import { codeChecks, applyFixes, findLoose } from "../js/verify.js";
 
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log("  ✔", name); } catch (e) { fail++; console.log("  ✘", name, "\n     ", e.message); } }
@@ -87,6 +88,30 @@ await t("342 mg/dL NO cumple criterio de EHH y calcula osmolaridad", () => { con
 await t("TFGe y FIB-4 desde el texto", () => { const c = verifiedCalcs(EJ).join(" "); assert.match(c, /TFGe CKD-EPI 2021 = \d+/); assert.match(c, /FIB-4 = /); });
 await t("Glucosa 720 sí cumple criterio de glucosa", () => assert.match(verifiedCalcs("glucosa 720 mg/dL, sodio 140").join(" "), /Cumple el criterio de glucosa/));
 
+
+console.log("Revisión del análisis");
+const CASO = "Mujer de 63 años. Glucosa 342 mg/dL. Lipasa normal. Niega alcohol.";
+await t("Descartado con cita real pasa; con cita inventada se marca", () => {
+  const ok = codeChecks("Descartado: pancreatitis aguda — «Lipasa normal»", { caseText: CASO });
+  assert.equal(ok.length, 0);
+  const bad = codeChecks("Descartado: acidosis láctica — «gasometría y lactato normales»", { caseText: CASO });
+  assert.equal(bad[0].tipo, "dato_inventado");
+  const noq = codeChecks("Descartados: acidosis láctica (lactato normal).", { caseText: CASO });
+  assert.equal(noq[0].tipo, "descartado_sin_dato");
+});
+await t("N0 atribuido a un metaanálisis se marca como nivel inflado", () => {
+  const r = codeChecks("- Silimarina reduce GGT [PMID:37877662] (N0).", { articles: [{ pmid: "37877662", ntier: "N1" }] });
+  assert.equal(r[0].tipo, "nivel_inflado");
+  assert.equal(codeChecks("- Guía ADA [PMID:1] N0", { articles: [{ pmid: "1", ntier: "N0" }] }).length, 0);
+});
+await t("Aplica correcciones tolerando formato y acentos; ignora citas que no existen", () => {
+  const txt = "La paciente tiene **gasometría y lactato normales**, por lo que se descarta.";
+  const r = applyFixes(txt, [{ cita: "gasometria y lactato normales", reemplazo: "lactato no reportado" }, { cita: "frase que no existe en el texto", reemplazo: "x" }]);
+  assert.match(r.text, /⟦FIX⟧lactato no reportado⟦\/FIX⟧/); assert.equal(r.applied.length, 1); assert.equal(r.notFound.length, 1);
+  assert.match(renderMarkdown(r.text), /<mark class="fix"/);
+});
+await t("findLoose ignora acentos y mayúsculas", () => assert.notEqual(findLoose("Síndrome de MALLORY-WEISS (obstrucción)", "sindrome de mallory-weiss"), -1));
+
 console.log("Worker");
 const env = { ACCESS_CODE: "abc123", GROQ_API_KEY: "g", OPENROUTER_API_KEY: "o", ALLOWED_ORIGIN: "https://doc.github.io" };
 const req = (path, opts = {}) => new Request("https://w.dev" + path, { ...opts, headers: { Origin: "https://doc.github.io", "X-Access-Code": "abc123", "Content-Type": "application/json", ...(opts.headers || {}) } });
@@ -118,6 +143,22 @@ await t("Proxy solo a dominios permitidos y añade clave NCBI", async () => {
 await t("Rechaza textos excesivos (protege la cuota)", async () => {
   const big = JSON.stringify({ messages: [{ role: "user", content: "x".repeat(50000) }] });
   assert.equal((await worker.fetch(req("/api/chat", { method: "POST", body: big }), env)).status, 413);
+});
+await t("Tareas: el revisor usa otro modelo que el redactor", async () => {
+  const models = []; globalThis.fetch = async (u, o) => { models.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "<think>x</think>{}" } }] }), { status: 200 }); };
+  const b = JSON.stringify({ messages: [{ role: "user", content: "u" }], task: "verify" });
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: b }), env)).json();
+  assert.equal(j.task, "verify"); assert.notEqual(models[0], "openai/gpt-oss-120b"); assert.equal(j.content, "{}");
+});
+await t("Acepta imágenes válidas y rechaza más de 2 o formatos raros", async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+  const img = { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } };
+  const ok = JSON.stringify({ task: "vision_a", messages: [{ role: "user", content: [{ type: "text", text: "x" }, img] }] });
+  assert.equal((await worker.fetch(req("/api/chat", { method: "POST", body: ok }), env)).status, 200);
+  const three = JSON.stringify({ messages: [{ role: "user", content: [img, img, img] }] });
+  assert.equal((await worker.fetch(req("/api/chat", { method: "POST", body: three }), env)).status, 400);
+  const svg = JSON.stringify({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/svg+xml;base64,AAAA" } }] }] });
+  assert.equal((await worker.fetch(req("/api/chat", { method: "POST", body: svg }), env)).status, 400);
 });
 await t("parseWait entiende formatos de Groq", () => { assert.equal(parseWait("2m30s"), 150); assert.equal(parseWait("7.66s"), 7.66); });
 
