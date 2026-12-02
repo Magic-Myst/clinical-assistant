@@ -131,6 +131,18 @@ export function parsePubmedXML(doc) {
   return out;
 }
 
+// Instrumento de evaluación según el diseño (sección 3.6 del skill).
+export function instrumentFor(a) {
+  const t = `${a.title} ${a.abstract}`;
+  if (a.level === "guia") return { name: "AGREE II", domains: ["Alcance y objetivo", "Participación de los implicados", "Rigor en la elaboración", "Claridad de la presentación", "Aplicabilidad", "Independencia editorial y conflictos de interés"] };
+  if (/sensitivity|specificity|diagnostic accuracy|\bAUC\b|area under the (?:receiver|curve)|likelihood ratio/i.test(t) && a.level !== "eca")
+    return { name: "QUADAS-2", domains: ["Selección de pacientes", "Prueba índice", "Estándar de referencia", "Flujo y tiempos", "Aplicabilidad a la pregunta"] };
+  if (a.level === "ma") return { name: "AMSTAR-2 (ítems críticos)", domains: ["Protocolo registrado antes de la revisión", "Búsqueda bibliográfica exhaustiva", "Justificación de los estudios excluidos", "Evaluación del riesgo de sesgo de los estudios incluidos", "Métodos de metaanálisis apropiados", "Consideración del riesgo de sesgo al interpretar", "Evaluación del sesgo de publicación"] };
+  if (a.level === "eca") return { name: "RoB 2", domains: ["Proceso de aleatorización", "Desviaciones de la intervención asignada", "Datos de desenlace faltantes", "Medición del desenlace", "Selección del resultado reportado"] };
+  if (a.level === "caso") return { name: "CARE (reporte de caso)", domains: ["Cronología", "Pruebas diagnósticas y su interpretación", "Intervención y seguimiento", "Diagnósticos alternativos considerados", "Generalización"] };
+  return { name: "ROBINS-I", domains: ["Confusión", "Selección de participantes", "Clasificación de la intervención o exposición", "Desviaciones de la intervención", "Datos faltantes", "Medición del desenlace", "Selección del resultado reportado"] };
+}
+
 export function createSources({ getText, parseXML }) {
   async function esearch(term, retmax) {
     const url = `${EUTILS}esearch.fcgi?db=pubmed&retmode=json&sort=relevance&retmax=${retmax}&term=${encodeURIComponent(term)}`;
@@ -266,7 +278,36 @@ export function createSources({ getText, parseXML }) {
     return out.filter(x => x.url && x.title);
   }
 
-  return { searchPubmed, searchTrials, searchPreprints, fetchLabel, toHPO, monarchCandidates, searchEPMC, medlinePlus };
+  // ---------- Un artículo concreto (modo M9 del skill) ----------
+  // A diferencia de searchPubmed, aquí NO se excluyen los retractados: se muestran con su alerta.
+  async function findArticle(input) {
+    const t = String(input || "").trim();
+    let m = t.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d{5,9})/i) || t.match(/^(?:pmid\s*:?\s*)?(\d{6,9})$/i);
+    if (m) return { pmids: [m[1]], how: "PMID" };
+    m = t.match(/\b(10\.\d{4,9}\/[^\s"<>]+)/i);
+    if (m) { const doi = m[1].replace(/[.,;)]+$/, ""); const r = await esearch(`${doi}[doi]`, 3); return { pmids: r.ids, how: "DOI " + doi }; }
+    const clean = t.replace(/["“”]/g, "").replace(/\.$/, "");
+    let r = await esearch(`"${clean}"[ti]`, 5);
+    if (!r.ids.length) r = await esearch(`${clean.split(/\s+/).filter(w => w.length > 3).slice(0, 12).join(" AND ")}[ti]`, 5);
+    return { pmids: r.ids, how: "título" };
+  }
+  const fetchArticles = ids => efetch(ids);
+  async function similar(pmid, max = 6) {
+    try {
+      const j = JSON.parse(await getText(`${EUTILS}elink.fcgi?dbfrom=pubmed&db=pubmed&linkname=pubmed_pubmed&retmode=json&id=${pmid}`, "ncbi"));
+      const ids = (j.linksets?.[0]?.linksetdbs?.find(x => x.linkname === "pubmed_pubmed")?.links || []).map(String).filter(x => x !== String(pmid)).slice(0, max);
+      return ids.length ? (await efetch(ids)).filter(a => !a.retracted) : [];
+    } catch { return []; }
+  }
+  async function fullText(pmid) {
+    try {
+      const r = await searchEPMC(`EXT_ID:${pmid} AND SRC:MED`, 1);
+      const x = r[0];
+      return x && x.pmcid ? { url: `https://europepmc.org/article/PMC/${x.pmcid}`, oa: x.oa, pmcid: x.pmcid } : null;
+    } catch { return null; }
+  }
+
+  return { searchPubmed, searchTrials, searchPreprints, fetchLabel, toHPO, monarchCandidates, searchEPMC, medlinePlus, findArticle, fetchArticles, similar, fullText };
 }
 
 // Interacciones encontradas en el texto de las fichas oficiales (★★★): para cada par, ¿la ficha de A menciona a B o su clase?

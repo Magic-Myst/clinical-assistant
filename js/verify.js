@@ -92,3 +92,27 @@ export function numberGate(analysis, articles = []) {
   // una sola entrada por línea
   return issues.filter((x, i, arr) => arr.findIndex(y => y.cita === x.cita) === i);
 }
+
+// Toda frase entre «» que se presente como copia de la fuente debe existir en la fuente.
+export function quoteGate(md, sourceText) {
+  const issues = [];
+  for (const m of md.matchAll(/«([^»]{8,})»/g)) {
+    if (findLoose(sourceText, m[1]) === -1) issues.push({ tipo: "frase_no_textual", cita: m[1].slice(0, 200), explicacion: "Se presenta como frase del resumen, pero no aparece en él." });
+  }
+  return issues;
+}
+// Cifras con contexto estadístico que no aparecen en la fuente (para textos sobre un solo artículo).
+export function statGate(md, sourceText) {
+  const src = String(sourceText).replace(/(\d),(\d{3})\b/g, "$1$2");
+  const nums = (src.match(/\d+(?:[.,]\d+)?/g) || []).map(x => parseFloat(x.replace(",", ".")));
+  const issues = [];
+  for (const line of md.split("\n")) {
+    for (const m of line.matchAll(STAT)) {
+      const v = parseFloat((m[1] || m[2]).replace(",", "."));
+      if (!Number.isFinite(v) || v === 0) continue;
+      if (!nums.some(x => Math.abs(x - v) < 0.051 || Math.abs(x * 100 - v) < 0.6 || Math.abs(x - v * 100) < 0.6))
+        issues.push({ tipo: "cita_desviada", cita: line.replace(/^[-*|\s]+/, "").slice(0, 200), explicacion: `La cifra ${m[1] || m[2]} no aparece en el resumen del artículo.` });
+    }
+  }
+  return issues.filter((x, i, arr) => arr.findIndex(y => y.cita === x.cita) === i);
+}

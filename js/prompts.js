@@ -222,3 +222,19 @@ Novedades recientes de la lista y preguntas sin respuesta.
 ## Confianza
 Una línea: "Confianza: [banda] | Cambiaría si: [...] | Base: [...]".
 Si un apartado no tiene evidencia en la lista, escribe "sin evidencia en esta búsqueda".`;
+
+// Evaluación crítica de un artículo concreto (modo M9 / sección 3.6 del skill).
+export const APPRAISE = `TAREA: evaluación crítica del ARTÍCULO para un internista, usando SOLO el título y el resumen dados (no conoces el texto completo). Markdown con exactamente estas secciones:
+## Qué estudió
+Población, intervención o exposición, comparador, desenlace principal, diseño y seguimiento. Lo que el resumen no diga: "no reportado en el resumen".
+## Resultado principal
+Las cifras tal como aparecen en el resumen (efecto, IC 95%, valor p). Si están los datos, efecto absoluto además del relativo. Distingue significancia estadística de relevancia clínica.
+## Riesgo de sesgo: INSTRUMENTO
+Tabla con | al inicio y al final: | Dominio | Juicio | Frase del resumen que lo sustenta |. Usa exactamente los DOMINIOS dados. Juicio: bajo, algunas dudas, alto o "no evaluable con el resumen". La frase va entre «» y debe ser copia EXACTA del resumen; si no hay frase, escribe "no evaluable con el resumen" y deja la frase vacía. Después una línea con el juicio global (el peor dominio evaluable, no el promedio).
+## Aplicabilidad
+A quién aplica y a quién no (edad, comorbilidad, región; ¿hay mexicanos, latinoamericanos o adultos mayores?).
+## Señales de alerta
+Viñetas: muestra pequeña, seguimiento corto, desenlaces sustitutos, financiamiento de la industria, conclusiones que exceden los datos (spin), análisis por subgrupos presentados como hallazgo. Solo las que el resumen permita ver.
+## Veredicto
+Certeza GRADE sugerida para el desenlace principal (⊕⊕⊕⊕ a ⊕○○○) con la razón de cada descenso, y una línea: "Confianza: [banda] | Cambiaría si: [qué dato del texto completo] | Base: [...]".
+Esta evaluación es una ayuda para el revisor; el juicio definitivo requiere el texto completo.`;

@@ -1,21 +1,22 @@
-import { loadSettings, saveSettings } from "./config.js?v=1.5";
-import { createClient, parseJSONLoose } from "./ai.js?v=1.5";
-import { createSources, buildQueries, labelInteractions } from "./sources.js?v=1.5";
-import * as P from "./prompts.js?v=1.5";
-import { deidentify } from "./deid.js?v=1.5";
-import { translateQuery, looksSpanish } from "./dict.js?v=1.5";
-import { citationGate, renderMarkdown } from "./markdown.js?v=1.5";
-import { CALCULATORS } from "./calculators.js?v=1.5";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.5";
-import { codeChecks, applyFixes, findLoose } from "./verify.js?v=1.5";
-import { shrinkImage } from "./images.js?v=1.5";
-export const APP_VERSION = "1.5";
+import { loadSettings, saveSettings } from "./config.js?v=1.6";
+import { createClient, parseJSONLoose } from "./ai.js?v=1.6";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=1.6";
+import * as P from "./prompts.js?v=1.6";
+import { deidentify } from "./deid.js?v=1.6";
+import { translateQuery, looksSpanish } from "./dict.js?v=1.6";
+import { citationGate, renderMarkdown } from "./markdown.js?v=1.6";
+import { CALCULATORS } from "./calculators.js?v=1.6";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.6";
+import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=1.6";
+import { shrinkImage } from "./images.js?v=1.6";
+export const APP_VERSION = "1.6";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
 const client = createClient(() => settings);
 const sources = createSources({ getText: client.getText, parseXML: t => new DOMParser().parseFromString(t, "text/xml") });
 const $ = id => document.getElementById(id);
+const metaLine = (...parts) => parts.map(x => String(x ?? "").trim().replace(/\.+$/, "")).filter(Boolean).join(". ");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const today = () => new Date().toLocaleDateString("es-MX", { year: "numeric", month: "long", day: "numeric" });
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -116,7 +117,7 @@ function articleHTML(a) {
     <div class="art-side"><span class="lvl">${esc(a.levelLabel)}</span>${esc(a.year)}<br>${esc(a.grade)}<br>Nivel máximo ${esc(a.ntier)}${a.flags.map(f => `<span class="flag">${esc(f)}</span>`).join("")}</div>
     <div>
       <div class="t"><a href="${a.url}" target="_blank" rel="noopener">${esc(a.title)}</a></div>
-      <p class="m">${esc(a.authors)}. ${esc(a.journal)}, ${esc(a.year)}. PMID ${a.pmid}${doi}</p>
+      <p class="m">${esc(metaLine(a.authors, a.journal + (a.year ? ", " + a.year : ""), "PMID " + a.pmid))}${doi}</p>
       <p class="s">${esc(a.snippet)}</p>
       <details><summary>Ver resumen completo</summary><pre>${esc(a.abstract || "Sin resumen")}</pre></details>
     </div></div>`;
@@ -157,7 +158,7 @@ document.addEventListener("click", async e => {
 const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrecto: "Término médico mal usado", contradice_calculo: "Contradice un cálculo verificado",
   urgencia_sin_criterio: "Urgencia sin criterios", recomendacion_debil: "Recomendación sin respaldo suficiente", nivel_inflado: "Nivel de evidencia inflado",
   descartado_sin_dato: "Descartado sin dato del caso", contradice_contexto: "Contradice la situación del paciente",
-  dosis_sin_verificar: "Dosis o umbral sin verificar", cita_desviada: "La cita no dice eso" };
+  dosis_sin_verificar: "Dosis o umbral sin verificar", cita_desviada: "La cita no dice eso", frase_no_textual: "Frase que no está en el resumen" };
 
 async function reviewAnalysis(content, ctx, onWait) {
   const issues = codeChecks(content, { ...ctx, caseText: [ctx.caseText, ctx.calcs, ctx.memoText].filter(Boolean).join("\n") });
@@ -740,9 +741,78 @@ function renderTopics() {
 const epmcHTML = (x, label, isNew) => `<div class="art"><div class="art-side"><span class="lvl">${esc(label)}</span>${esc(x.year)}${x.oa ? "<br>Texto completo gratuito" : ""}${isNew ? '<span class="new-badge">Nuevo</span>' : ""}</div>
   <div><div class="t"><a href="${x.url}" target="_blank" rel="noopener">${esc(x.title)}</a></div><p class="m">${esc(x.authors)}${x.journal ? ". " + esc(x.journal) : ""}${x.year ? ", " + esc(x.year) : ""}${x.pmid ? ". PMID " + x.pmid : ""}</p></div></div>`;
 
+// ---------- Un artículo concreto (modo M9 del skill): ficha + evaluación crítica ----------
+const looksLikeArticle = t => /pubmed\.ncbi\.nlm\.nih\.gov\/\d+|^\s*(?:pmid\s*:?\s*)?\d{6,9}\s*$|\b10\.\d{4,9}\/\S+/i.test(t);
+let lastArticle = null;
+async function runArticle(input) {
+  const btn = $("ev-btn"); busy(btn, true, "Buscando el artículo…");
+  const st = $("ev-estado"); st.hidden = true;
+  $("ev-resultados").innerHTML = ""; $("art-relacionados").innerHTML = ""; $("ev-indice").hidden = true; $("ev-query").hidden = true; $("ev-ia-zona").hidden = true; $("art-zona").hidden = true; $("art-resultado").hidden = true;
+  try {
+    const f = await sources.findArticle(input);
+    if (!f.pmids.length) { show(st, "No se encontró ese artículo en PubMed. Revise el PMID o el DOI, o pegue el título exacto (normalmente en inglés).", "warn"); return; }
+    if (f.pmids.length > 1) {
+      const list = await sources.fetchArticles(f.pmids);
+      $("ev-resultados").innerHTML = `<h2 class="group-title">¿Cuál de estos es?</h2>` + list.map(a => `<div class="art"><div class="art-side"><span class="lvl">${esc(a.levelLabel)}</span>${esc(a.year)}</div><div><div class="t">${esc(a.title)}</div><p class="m">${esc(a.authors)}. ${esc(a.journal)}. PMID ${a.pmid}</p><button type="button" class="btn btn-small" data-elegir="${a.pmid}">Evaluar este</button></div></div>`).join("");
+      return;
+    }
+    const pmid = f.pmids[0];
+    const [arts, sim, ft] = await Promise.all([sources.fetchArticles([pmid]), sources.similar(pmid), sources.fullText(pmid)]);
+    const a = arts[0]; if (!a) throw new Error("PubMed no devolvió el registro.");
+    const g = gradeAssess(a); const inst = instrumentFor(a);
+    lastArticle = { a, inst, ft };
+    const warn = a.retracted ? `<div class="urgent">Artículo RETRACTADO. No debe usarse como evidencia.</div>` : "";
+    const flags = a.flags.filter(x => !/español/.test(x)).map(x => `<p class="notice warn">${esc(x)}: revise si la corrección o la nota afecta el resultado principal.</p>`).join("");
+    const links = [`<a href="${a.url}" target="_blank" rel="noopener">PubMed</a>`, a.doi ? `<a href="https://doi.org/${esc(a.doi)}" target="_blank" rel="noopener">Revista (DOI)</a>` : "",
+      ft ? `<a href="${ft.url}" target="_blank" rel="noopener">${ft.oa ? "Texto completo gratuito" : "Europe PMC"}</a>` : ""].filter(Boolean).join(", ");
+    $("ev-resultados").innerHTML = `<section class="result art-card">${warn}${flags}
+      <h2>${esc(a.title)}</h2>
+      <p class="meta">${esc(metaLine(a.authors, a.journal + ", " + a.year, "PMID " + a.pmid, "Encontrado por " + f.how))}.</p>
+      <dl class="ficha">
+        <dt>Diseño</dt><dd>${esc(a.levelLabel)} (${esc(a.pubTypes.join(", "))})</dd>
+        <dt>Nivel máximo</dt><dd>${esc(a.ntier)}</dd>
+        <dt>GRADE preliminar</dt><dd>${g.start ? `${GRADE_SYM[g.start]} de partida → ${GRADE_SYM[g.final]}${g.flags.length ? "; " + esc(g.flags.join("; ")) : ""}` : "no aplica a guías: se evalúa con AGREE II"}</dd>
+        <dt>Instrumento que corresponde</dt><dd>${esc(inst.name)}</dd>
+        <dt>Enlaces</dt><dd>${links}</dd></dl>
+      <h3>Resumen</h3><pre>${esc(a.abstract || "PubMed no tiene resumen de este artículo; la evaluación no es posible sin el texto.")}</pre></section>`;
+    $("art-relacionados").innerHTML = sim.length ? `<h2 class="group-title">Artículos relacionados, ${sim.length}</h2>` + sim.map(articleHTML).join("") : "";
+    if (a.abstract && settings.ACCESS_CODE) $("art-zona").hidden = false;
+    if (!settings.ACCESS_CODE) show(st, "Para la evaluación con IA, active la inteligencia artificial.", "warn");
+  } catch (e) { show(st, esc(e.message), "alert"); }
+  finally { busy(btn, false); }
+}
+$("ev-resultados").addEventListener("click", e => { const b = e.target.closest("[data-elegir]"); if (b) runArticle(b.dataset.elegir); });
+
+$("art-btn").onclick = async () => {
+  if (!lastArticle) return;
+  const { a, inst, ft } = lastArticle; const btn = $("art-btn"), out = $("art-resultado");
+  busy(btn, true, "Evaluando…");
+  try {
+    const src = `${a.title}\n${a.abstract}`;
+    const r = await client.complete({ system: P.CORE + "\n\n" + P.APPRAISE, maxTokens: 2200,
+      user: `ARTÍCULO: [PMID:${a.pmid}] ${a.title}\n${a.journal}, ${a.year}\nDiseño según PubMed: ${a.levelLabel} (${a.pubTypes.join(", ")}); nivel máximo ${a.ntier}\nINSTRUMENTO: ${inst.name}\nDOMINIOS: ${inst.domains.join("; ")}\n\nRESUMEN:\n${a.abstract}` },
+      "Confianza", secs => { btn.textContent = waitText(secs); });
+    btn.textContent = "Revisando…";
+    const pageIssues = [...quoteGate(r.content, src), ...statGate(r.content, src)];
+    const rv = await reviewAnalysis(r.content, { caseText: "ARTÍCULO EVALUADO (título y resumen):\n" + src, calcs: "", memoText: "", articles: [a] }, secs => { btn.textContent = waitText(secs); });
+    const pend = [...rv.pending, ...pageIssues.filter(i => findLoose(rv.text, i.cita) !== -1 && !rv.pending.some(p => p.cita === i.cita))];
+    const an = analysisHTML(rv.text, [a], []);
+    const clean = rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, "");
+    fbContext.art = { modo: "articulo", pmid: a.pmid, modelos: [r.model, rv.verifier?.model].filter(Boolean), correcciones: rv.applied.length, pendientes: pend.length };
+    claudeCtx.art = { caseText: `Evalúa críticamente este artículo (modo M9): PMID ${a.pmid}, ${a.title}`, calcs: "", memoText: "", labelsText: "", articles: [a], analysis: clean, pending: pend };
+    out.hidden = false;
+    out.innerHTML = `<div id="art-imprimible">${draftBanner()}<p class="notice">Evaluación basada solo en el título y el resumen${ft?.oa ? "; el texto completo gratuito está enlazado arriba y permite un juicio más firme" : ""}. Instrumento: ${esc(inst.name)}.</p>
+      ${an.html}${reviewHTML({ ...rv, pending: pend })}<p class="meta">Generado con ${esc(r.model)}. Cada frase entre «» se comprobó contra el resumen.</p></div>
+      ${actionsHTML("art-imprimible")}${claudeHTML("art")}${feedbackHTML("art")}`;
+  } catch (e) { onAuthError(e); out.hidden = false; out.innerHTML = `<div class="notice alert">${esc(e.message)}</div>`; }
+  finally { busy(btn, false); }
+};
+
 let lastEvidence = null;
 async function runLibrary(queryOverride, saved) {
   const text = $("ev-texto").value.trim(); if (!text && !queryOverride) return;
+  if (!queryOverride && ($("ev-enfoque").value === "articulo" || looksLikeArticle(text))) return runArticle(text);
+  $("art-zona").hidden = true; $("art-relacionados").innerHTML = "";
   const btn = $("ev-btn"); busy(btn, true, "Buscando…");
   const st = $("ev-estado"); $("ev-resultados").innerHTML = ""; $("ev-indice").hidden = true; $("ev-ia-zona").hidden = true; $("ev-ia-resultado").hidden = true; $("ev-guardado").textContent = "";
   try {

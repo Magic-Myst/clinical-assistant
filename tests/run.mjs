@@ -5,11 +5,11 @@ import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
-import { buildQueries, classify, createSources, isRelevant, labelInteractions } from "../js/sources.js";
+import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor } from "../js/sources.js";
 import worker, { parseWait } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
 import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess } from "../js/labs.js";
-import { codeChecks, applyFixes, findLoose, numberGate } from "../js/verify.js";
+import { codeChecks, applyFixes, findLoose, numberGate, quoteGate, statGate } from "../js/verify.js";
 
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log("  ✔", name); } catch (e) { fail++; console.log("  ✘", name, "\n     ", e.message); } }
@@ -249,6 +249,32 @@ await t("Enfoques de la Biblioteca incluyen Cochrane", () => {
 await t("El Worker deja pasar MedlinePlus", async () => {
   globalThis.fetch = async () => new Response("<x/>", { status: 200 });
   assert.equal((await worker.fetch(req("/api/proxy?url=" + encodeURIComponent("https://wsearch.nlm.nih.gov/ws/query?db=healthTopicsSpanish&term=asma")), env)).status, 200);
+});
+
+
+console.log("Versión 1.6 (artículo concreto)");
+await t("Reconoce PMID, enlace de PubMed, DOI y título", async () => {
+  const seen = [];
+  const src = createSources({ parseXML: null, getText: async url => { seen.push(decodeURIComponent(url)); return JSON.stringify({ esearchresult: { count: "1", idlist: ["38785209"] } }); } });
+  assert.deepEqual((await src.findArticle("38785209")).pmids, ["38785209"]);
+  assert.deepEqual((await src.findArticle("PMID: 38785209")).pmids, ["38785209"]);
+  assert.deepEqual((await src.findArticle("https://pubmed.ncbi.nlm.nih.gov/38785209/")).pmids, ["38785209"]);
+  assert.equal(seen.length, 0);
+  const d = await src.findArticle("https://doi.org/10.1056/NEJMoa2403347."); assert.match(d.how, /DOI 10\.1056\/NEJMoa2403347$/); assert.match(seen[0], /10\.1056\/NEJMoa2403347\[doi\]/);
+  await src.findArticle("Effects of Semaglutide on Chronic Kidney Disease in Patients with Type 2 Diabetes."); assert.match(seen[1], /"Effects of Semaglutide on Chronic Kidney Disease in Patients with Type 2 Diabetes"\[ti\]/);
+});
+await t("Instrumento según diseño", () => {
+  assert.equal(instrumentFor({ level: "ma", title: "", abstract: "" }).name, "AMSTAR-2 (ítems críticos)");
+  assert.equal(instrumentFor({ level: "guia", title: "", abstract: "" }).name, "AGREE II");
+  assert.equal(instrumentFor({ level: "obs", title: "", abstract: "cohort" }).name, "ROBINS-I");
+  assert.equal(instrumentFor({ level: "eca", title: "", abstract: "sensitivity" }).name, "RoB 2");
+});
+await t("Frases «» y cifras deben estar en el resumen del artículo", () => {
+  const src = "Patients were randomly assigned using a central computer system. Risk was 24% lower (HR 0.76).";
+  assert.equal(quoteGate("| Aleatorización | bajo | «randomly assigned using a central computer system» |", src).length, 0);
+  assert.equal(quoteGate("| Cegamiento | bajo | «double-blind placebo-controlled design» |", src)[0].tipo, "frase_no_textual");
+  assert.equal(statGate("Reducción de 24% (HR 0.76).", src).length, 0);
+  assert.equal(statGate("NNT de 20 a tres años.", src)[0].tipo, "cita_desviada");
 });
 
 console.log("Presupuesto de tokens (aprox. 1 token ≈ 3.5 caracteres en español)");

@@ -13,6 +13,10 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.6: artículo concreto (modo M9)
+
+En la Biblioteca, pegue un **PMID**, un **DOI**, un enlace de PubMed o el **título** de un artículo (o elija el enfoque "Un artículo concreto"). La página muestra la ficha del artículo con diseño, nivel N, GRADE preliminar y alertas de retracción o fe de erratas; el instrumento que corresponde a su diseño (RoB 2, AMSTAR-2, QUADAS-2, ROBINS-I, AGREE II o CARE); enlace al texto completo gratuito si existe; y artículos relacionados. El botón **¿Es confiable este estudio?** evalúa cada dominio con una frase copiada del resumen: la página comprueba que cada frase y cada cifra aparezcan en el resumen, y el segundo modelo revisa el resto.
+
 ### Novedades de la versión 1.5: Biblioteca por tema
 
 La pestaña **Biblioteca** reúne en una sola búsqueda (por enfermedad, diagnóstico, tratamiento o palabra clave):
