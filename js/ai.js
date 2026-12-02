@@ -47,7 +47,7 @@ export function createClient(getSettings) {
       const r = await timed(`${base()}/api/chat`, {
         method: "POST", headers: headers(),
         body: JSON.stringify({ messages, json, max_tokens: maxTokens, task, ...(avoid ? { avoid } : {}) }),
-      }, 120000);
+      }, 240000); // los modelos que razonan pueden tardar
       if (r.status === 401) throw Object.assign(new Error("El código de acceso no es válido. Abra de nuevo su enlace personal."), { code: 401 });
       const data = await r.json().catch(() => ({}));
       if (r.ok && data.content) return data;

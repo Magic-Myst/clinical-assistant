@@ -240,3 +240,8 @@ Viñetas: muestra pequeña, seguimiento corto, desenlaces sustitutos, financiami
 ## Veredicto
 Certeza GRADE sugerida para el desenlace principal (⊕⊕⊕⊕ a ⊕○○○) con la razón de cada descenso, y una línea: "Confianza: [banda] | Cambiaría si: [qué dato del texto completo] | Base: [...]".
 Esta evaluación es una ayuda para el revisor; el juicio definitivo requiere el texto completo.`;
+
+// Réplica de la junta (P7 del skill): la junta responde cada objeción de una sola voz o pendiente.
+export const REPLICA = `Eres la junta clínica que escribió el ANÁLISIS. El consejo de revisión hizo OBSERVACIONES que solo un revisor señaló o que la página no pudo resolver. Responde cada una con honestidad: si la observación tiene razón, acéptala y da el texto corregido; si no, recházala con un motivo concreto basado en el CASO, los CÁLCULOS o la EVIDENCIA. No defiendas un dato que no esté en el caso. Responde SOLO con JSON válido:
+{"respuestas": [{"id": 1, "decision": "acepto|rechazo", "motivo": "una frase", "reemplazo": "texto corregido que sustituye a la cita (solo si aceptas; vacío para borrarla)"}]}
+Una respuesta por observación, con su mismo id. Escribe en español.`;

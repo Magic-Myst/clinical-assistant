@@ -13,6 +13,12 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 2.8: más lento, más sólido
+- **Redactor más fuerte primero:** Gemini Pro si la clave lo permite, luego Gemini Flash razonando más; ante saturación pasajera espera y reintenta en vez de bajar a un modelo débil.
+- **Consejo paciente:** los revisores arrancan escalonados y los que fallan se reintentan en dos rondas (30 y 60 segundos).
+- **Réplica de la junta (fase P7 del skill):** cada observación de una sola voz recibe respuesta; lo aceptado se corrige y lo rechazado queda con los dos argumentos para el médico.
+- El análisis tarda de 5 a 10 minutos (hasta 15 en casos complejos).
+
 ### Novedades de la versión 2.1: calculadoras validadas y consejo más confiable
 - **Calculadoras validadas contra una implementación independiente**, con valores publicados, límites de categoría y 500,000 casos al azar por calculadora. Se corrigió: la categoría ahora coincide siempre con el número mostrado (IMC 24.96 se muestra 25.0 y es sobrepeso; TFGe que redondea a 60 es G2), redondeo exacto sin errores de punto flotante, rechazo de datos imposibles (talla en metros, plaquetas en unidades, creatinina en µmol/L, glucosa en mmol/L) y presión arterial incompleta en síndrome metabólico.
 - **Estado hiperosmolar con el criterio del consenso ADA/EASD/JBDS 2024:** osmolaridad efectiva >300 o total >320 mOsm/kg.

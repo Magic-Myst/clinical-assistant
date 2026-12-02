@@ -359,8 +359,8 @@ await t("Worker: GPT de GitHub Models solo recibe consultas cortas", async () =>
 });
 await t("Worker: informa qué proveedores fallaron antes", async () => {
   globalThis.fetch = async u => String(u).includes("groq") ? new Response(JSON.stringify({ error: { message: "Request too large" } }), { status: 413 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
-  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body }), { ...env, GEMINI_API_KEY: "G" })).json();
-  assert.equal(j.provider, "gemini"); assert.match(j.fallbacks[0], /^groq .*: 413/);
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body }), env)).json();
+  assert.equal(j.provider, "openrouter"); assert.match(j.fallbacks[0], /^groq .*: 413/);
 });
 await t("Consejo: un diagnóstico o prueba propuestos no son 'dato inventado'; un hallazgo sí", () => {
   const an = "## 1. Resumen\nPresenta pérdida de peso, colestasis y lactato normal.\n## 2. Auditoría\nconsiderar tumor ampular\n## 3. Diagnóstico diferencial\n| Adenocarcinoma de páncreas | ictericia de 2 semanas | lipasa normal | TC trifásica | Moderada |\n## 6. Plan\nSolicitar ecografía/TC abdominal\n## 8. Datos que faltan\nMedición de IgG4 sérica";

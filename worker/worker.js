@@ -43,8 +43,10 @@ const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY"
 const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
 const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_PROVIDERS = {
-  main: [groq("openai/gpt-oss-120b", { reasoning_effort: "low" }), gem("gemini-flash-latest"), mis("mistral-medium-latest"), gem("gemini-flash-lite-latest"),
-    orf("deepseek|qwen3|gpt-oss|glm|kimi"), orf("any#0"), or("openrouter/free"), cf(CF_LLAMA)],
+  // Redactor: primero los más fuertes (Gemini Pro si la clave lo permite, Gemini Flash razonando más); GPT-OSS en Groq
+  // solo cabe con casos cortos (su límite por minuto es bajo).
+  main: [gmp("^gemini-[\\d.]+-pro(?!.*(image|tts|vision))"), { ...gem("gemini-flash-latest"), extra: { reasoning_effort: "medium" } }, groq("openai/gpt-oss-120b", { reasoning_effort: "medium" }),
+    gem("gemini-flash-lite-latest"), orf("deepseek|qwen3|gpt-oss|glm|kimi"), orf("any#0"), or("openrouter/free"), cf(CF_LLAMA)],
   // Consejo: cada revisor es de una familia distinta y tiene respaldos.
   verify: [groq("qwen/qwen3.8-27b"), orf("qwen"), or("openrouter/free")],                                     // Qwen (Alibaba)
   council_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), gmp("^gemini-[\\d.]+-flash(?!.*(lite|image|tts))"), gmp("^gemma-\\d.*-it$"), orf("gemma|gemini")], // Google
@@ -225,7 +227,7 @@ async function callProvider(p, env, body) {
       const msg = String(e?.message || e); return { status: /limit|neuron|quota|429/i.test(msg) ? 429 : 502, data: { error: { message: msg } }, wait: null };
     }
   }
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 90000);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 150000);
   try {
     const r = await fetch(p.url, {
       method: "POST", signal: ctl.signal,
@@ -271,8 +273,9 @@ async function handleChat(req, env, cors) {
     if (input.json) body.response_format = { type: "json_object" };
     let r = await callProvider(p, env, body);
     // Saturación pasajera (503) o límite por minuto con espera corta (429 ≤ 8 s): se espera y se reintenta una vez.
-    if (r.status === 503 || (r.status === 429 && r.wait != null && r.wait <= 8)) {
-      await new Promise(res => setTimeout(res, Math.max(1500, (r.wait || 2) * 1000)));
+    for (const pause of [3, 8]) { // hasta dos reintentos: vale más esperar al modelo fuerte que bajar a uno débil
+      if (!(r.status === 503 || r.status === 529 || (r.status === 429 && r.wait != null && r.wait <= 10))) break;
+      await new Promise(res => setTimeout(res, Math.max(pause, r.wait || 0) * 1000));
       r = await callProvider(p, env, body);
     }
     if (r.status === 400) { // un parámetro que este modelo no acepta (modo JSON, razonamiento…): reintento mínimo
@@ -322,7 +325,7 @@ export default {
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.15", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.16", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

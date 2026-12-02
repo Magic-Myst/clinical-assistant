@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=2.7";
-import { createClient, parseJSONLoose } from "./ai.js?v=2.7";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.7";
-import * as P from "./prompts.js?v=2.7";
-import { deidentify } from "./deid.js?v=2.7";
-import { translateQuery, looksSpanish } from "./dict.js?v=2.7";
-import { citationGate, renderMarkdown } from "./markdown.js?v=2.7";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=2.7";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.7";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.7";
-import { shrinkImage } from "./images.js?v=2.7";
-export const APP_VERSION = "2.7";
+import { loadSettings, saveSettings } from "./config.js?v=2.8";
+import { createClient, parseJSONLoose } from "./ai.js?v=2.8";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.8";
+import * as P from "./prompts.js?v=2.8";
+import { deidentify } from "./deid.js?v=2.8";
+import { translateQuery, looksSpanish } from "./dict.js?v=2.8";
+import { citationGate, renderMarkdown } from "./markdown.js?v=2.8";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=2.8";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.8";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.8";
+import { shrinkImage } from "./images.js?v=2.8";
+export const APP_VERSION = "2.8";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -181,11 +181,13 @@ async function reviewAnalysis(content, ctx, onWait) {
   const short = `CASO ORIGINAL (recortado):\n${ctx.caseText.slice(0, 2500)}\n\n${(ctx.calcs || "").slice(0, 1500)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 400) })))}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}»`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
   const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "" }, onWait);
-  const runs = await Promise.allSettled(COUNCIL.map(([task]) => ask(task)));
-  // Reintento único para los revisores que fallaron (límite por minuto): se espera y se piden uno por uno.
-  const failed = runs.map((r, i) => r.status === "rejected" && r.reason?.code !== 401 ? i : -1).filter(i => i >= 0);
-  if (failed.length && failed.length < runs.length + 1) {
-    for (let w = 20; w > 0; w--) { onWait(w); await new Promise(res => setTimeout(res, 1000)); }
+  // Los revisores arrancan escalonados (no todos en el mismo segundo) para no chocar con los límites por minuto.
+  const runs = await Promise.allSettled(COUNCIL.map(([task], i) => new Promise(res => setTimeout(res, i * 2500)).then(() => ask(task))));
+  // Paciencia: hasta dos rondas más para los que fallaron (30 s y 60 s), uno por uno. Vale más un consejo completo que uno rápido.
+  for (const secs of [30, 60]) {
+    const failed = runs.map((r, i) => r.status === "rejected" && r.reason?.code !== 401 ? i : -1).filter(i => i >= 0);
+    if (!failed.length) break;
+    for (let w = secs; w > 0; w--) { onWait(w); await new Promise(res => setTimeout(res, 1000)); }
     onWait(0);
     for (const i of failed) { try { runs[i] = { status: "fulfilled", value: await ask(COUNCIL[i][0]) }; } catch (e) { runs[i] = { status: "rejected", reason: e }; } }
   }
@@ -218,20 +220,38 @@ async function reviewAnalysis(content, ctx, onWait) {
     else if (c.code) pending.push({ cita: c.cita, tipo: c.tipo, explicacion: c.explicacion, votos: 0, code: true });
     else single.push({ cita: c.cita, tipo: c.tipo, explicacion: c.explicacion, votos: 1, by: c.fixes[0]?.by, reemplazo: c.fixes[0]?.reemplazo });
   }
-  const fx = applyFixes(content, toApply);
-  return { text: fx.text, applied: fx.applied, pending: [...pending, ...fx.notFound], single, panel, verifier: voters[0] || null,
+  // Réplica de la junta (P7): responde cada observación de una sola voz o pendiente; lo que acepta se corrige.
+  const replica = [];
+  const open = [...single, ...pending].slice(0, 12);
+  if (open.length && voters.length) {
+    try {
+      const list = open.map((o, i) => `${i + 1}. [${TIPOS[o.tipo] || o.tipo}] «${o.cita}» — ${o.explicacion || ""}${o.reemplazo ? ` (propuesta: «${o.reemplazo}»)` : ""}`).join("\n");
+      const rr = await client.chat({ task: "main", system: P.REPLICA, json: true, maxTokens: 2000,
+        user: `CASO:\n${ctx.caseText.slice(0, 3000)}\n\n${(ctx.calcs || "").slice(0, 2000)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 500) })))}\n\nANÁLISIS:\n${content.slice(0, 9000)}\n\nOBSERVACIONES:\n${list}` }, onWait);
+      for (const r of (parseJSONLoose(rr.content).respuestas || [])) {
+        const o = open[(+r.id || 0) - 1]; if (!o || !/acepto|rechazo/.test(r.decision || "")) continue;
+        replica.push({ ...o, decision: /acepto/.test(r.decision) ? "acepto" : "rechazo", motivo: r.motivo || "", reemplazo: /acepto/.test(r.decision) ? (r.reemplazo ?? o.reemplazo ?? "") : o.reemplazo, model: rr.model });
+      }
+    } catch { /* sin réplica: las observaciones quedan para el médico */ }
+  }
+  const accepted = replica.filter(r => r.decision === "acepto");
+  const fx = applyFixes(content, [...toApply, ...accepted.map(r => ({ ...r, porReplica: true }))]);
+  const answered = new Set(replica.map(r => r.cita));
+  return { text: fx.text, applied: fx.applied.filter(a => !a.porReplica), replica, pending: [...pending.filter(p => !answered.has(p.cita)), ...fx.notFound],
+    single: single.filter(x => !answered.has(x.cita)), panel, verifier: voters[0] || null,
     verifierError: voters.length ? "" : (panel[0]?.error || "sin respuesta") };
 }
 
 const councilLine = rv => { const v = (rv.panel || []).filter(x => x.ok).length;
-  return v ? `${plural(v, "revisor", "revisores")} de otras familias; ${plural(rv.applied.length, "corrección por consenso", "correcciones por consenso")}, ${plural((rv.single || []).length, "observación de una sola voz", "observaciones de una sola voz")}, ${plural(rv.pending.length, "punto por verificar", "puntos por verificar")}` : "solo comprobaciones de la página"; };
+  return v ? `${plural(v, "revisor", "revisores")} de otras familias; ${plural(rv.applied.length, "corrección por consenso", "correcciones por consenso")}, ${(rv.replica || []).length ? plural(rv.replica.filter(r => r.decision === "acepto").length, "aceptada en réplica", "aceptadas en réplica") + ", " : ""}${plural((rv.single || []).length, "observación de una sola voz", "observaciones de una sola voz")}, ${plural(rv.pending.length, "punto por verificar", "puntos por verificar")}` : "solo comprobaciones de la página"; };
 function reviewHTML(rv) {
   const voters = (rv.panel || []).filter(x => x.ok);
   let h = `<section class="review" aria-labelledby="rev-h"><h2 id="rev-h">Acta del consejo de revisión</h2>`;
   h += `<ul class="panel-list">${(rv.panel || []).map(p => `<li>${esc(p.label)}: ${p.ok ? esc(p.model) + `, ${plural(p.probs.length, "observación", "observaciones")}` : p.self ? `es el mismo modelo que redactó (${esc(p.model)}); no revisa su propio texto` : p.dup ? `mismo modelo que otro revisor (${esc(p.model)}); no vota dos veces` : "no disponible (" + esc(p.error) + ")"}</li>`).join("")}<li>Página: citas, cifras, cálculos, niveles y frases comprobados por código</li></ul>`;
   if (voters.length <= 1) h += `<p class="hint">Solo ${voters.length ? "un revisor respondió" : "la página revisó"}; sin consejo completo, las correcciones no tienen confirmación cruzada.</p>`;
-  if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
+  if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length && !(rv.replica || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
   const why = a => a.code ? "detectado por la página" + (a.votos ? ` y ${plural(a.votos, "revisor", "revisores")}` : "") : `${a.votos} de ${voters.length} revisores coinciden`;
+  if ((rv.replica || []).length) h += `<h3>Réplica de la junta</h3><p class="hint">Observaciones de una sola voz que la junta (${esc(rv.replica[0].model)}) respondió. Lo aceptado ya está corregido en el análisis; lo rechazado queda con ambos argumentos para que usted decida.</p>` + rv.replica.map(r => `<div class="item"><p class="tipo">${esc(TIPOS[r.tipo] || r.tipo)}, señalado por ${esc(r.by || "la página")}: ${r.decision === "acepto" ? "<strong>aceptado</strong>" : "<strong>rechazado</strong>"}</p><p>«${esc(r.cita)}»</p><p class="hint">Revisor: ${esc(r.explicacion || "")}</p><p class="hint">Junta: ${esc(r.motivo)}</p>${r.decision === "acepto" ? `<p>${r.reemplazo ? "Ahora dice: «" + esc(r.reemplazo) + "»" : "Se eliminó."}</p>` : ""}</div>`).join("");
   if (rv.applied.length) h += `<h3>Corregido por consenso</h3>` + rv.applied.map(a => `<div class="item"><p class="tipo">${esc(TIPOS[a.tipo] || a.tipo)}, ${why(a)}</p><p>Decía: «${esc(a.cita)}»</p><p>${a.reemplazo ? "Ahora dice: «" + esc(a.reemplazo) + "»" : "Se eliminó."}</p>${a.explicacion ? `<p class="hint">${esc(a.explicacion)}</p>` : ""}</div>`).join("");
   if ((rv.single || []).length) h += `<h3>Una sola voz: decida usted</h3><p class="hint">Solo un revisor lo señaló; no se cambió el texto.</p>` + rv.single.map(p => `<div class="item"><p class="tipo">${esc(TIPOS[p.tipo] || p.tipo)}, señalado por ${esc(p.by || "un revisor")}</p><p>«${esc(p.cita)}»</p>${p.explicacion ? `<p class="hint">${esc(p.explicacion)}</p>` : ""}${p.reemplazo ? `<p class="hint">Propuesta: «${esc(p.reemplazo)}»</p>` : ""}</div>`).join("");
   if (rv.pending.length) h += `<h3>Sin corregir: verifíquelo</h3>` + rv.pending.map(p => `<div class="item"><p class="tipo">${esc(TIPOS[p.tipo] || p.tipo)}</p><p>«${esc(p.cita)}»</p>${p.explicacion ? `<p class="hint">${esc(p.explicacion)}</p>` : ""}</div>`).join("");
@@ -1079,7 +1099,7 @@ $("aj-probar").onclick = async () => {
   const have = new Set(Object.values(t).flat().map(x => String(x).split(" ")[0]));
   const conn = Object.keys(SRC).filter(k => have.has(k)).map(k => SRC[k]), miss = Object.keys(SRC).filter(k => !have.has(k)).map(k => SRC[k]);
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de GitHub Models: ${esc(h.github_models || "no informado")}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.15", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
+    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de GitHub Models: ${esc(h.github_models || "no informado")}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.16", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
 };
 $("aj-copiar").onclick = async () => {
