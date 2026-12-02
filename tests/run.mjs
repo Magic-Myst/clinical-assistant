@@ -301,6 +301,18 @@ await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", asyn
   assert.equal(j.content, "ok"); assert.equal(n, 2);
 });
 
+console.log("Versión 1.9");
+await t("HPO: toma el nombre aunque la respuesta traiga id y nombre", async () => {
+  const src = createSources({ parseXML: null, getText: async () => JSON.stringify([1, ["HP:0003074"], null, [["HP:0003074", "Hyperglycemia"]]]) });
+  const h = await src.toHPO("hyperglycemia"); assert.equal(h.name, "Hyperglycemia");
+});
+await t("Monarch: prueba las dos formas de la dirección", async () => {
+  const urls = [];
+  const src = createSources({ parseXML: null, getText: async url => { urls.push(url); if (urls.length === 1) throw new Error("404"); return JSON.stringify({ items: [{ subject: { id: "MONDO:1", name: "X" }, score: 3 }] }); } });
+  const m = await src.monarchCandidates(["HP:1", "HP:2"]); assert.ok(m.ok); assert.equal(urls.length, 2);
+  assert.match(urls[0], /semsim\/search\/HP%3A1%2CHP%3A2\/Human%20Diseases/); assert.match(urls[1], /termset=/);
+});
+
 console.log("Sintaxis");
 await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
   const { execFileSync } = await import("node:child_process");

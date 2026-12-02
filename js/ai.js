@@ -56,7 +56,7 @@ export function createClient(getSettings) {
         for (let s = secs; s > 0; s--) { onWait(s); await sleep(1000); }
         onWait(0); continue;
       }
-      throw new Error(data.error || `Error del servicio de IA (${r.status})`);
+      throw new Error((data.error || `Error del servicio de IA (${r.status})`) + (data.details?.length ? " Detalle: " + data.details.join(" | ").slice(0, 300) : ""));
     }
     throw new Error("El servicio gratuito de IA está saturado. Intente de nuevo en unos minutos.");
   }

@@ -48,6 +48,7 @@ Responde SOLO con un objeto JSON válido (sin texto fuera de él) con esta forma
  "exposiciones": "exposiciones ocupacionales (incluidos trabajos previos) y ambientales del caso, o \"no reportado\"",
  "funcional": "estado funcional actual y su tendencia, o \"no reportado\"",
  "metas_atencion": "lo que el caso diga sobre metas, voluntades o pronóstico conversado, o \"no reportado\"",
+ "p2c": ["criterios de investigación profunda que se cumplen, con su código: T1 ninguna hipótesis explica ≥70% de los hallazgos, T2 ≥3 hipótesis sin prueba que las separe, T3 >6 meses sin diagnóstico o ≥2 especialistas sin conclusión, T4 ≥2 sistemas sin causa única obvia o evento vascular joven, T6 falla de ≥2 tratamientos de guía, T7 sospecha de enfermedad rara o hereditaria; lista vacía si ninguno"],
  "paliativo": {"activado": false, "motivo": "criterio que lo activa (enfermedad incurable, deterioro funcional rápido, fragilidad, falla de 2 líneas, falla orgánica sin opción, el paciente o la familia lo plantea) o por qué no"},
  "ensayos": "condition in English for ClinicalTrials.gov, or empty",
  "preguntas": ["datos concretos que conviene pedir al médico y por qué"]
@@ -63,6 +64,7 @@ export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escri
 Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóstico de entrada; lectura alternativa de marcadores muy alterados. Si no aplica, dilo en una línea.
 ## 3. Diagnóstico diferencial
 Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
+Si hay CANDIDATOS DE INVESTIGACIÓN PROFUNDA, cada uno aparece en la tabla o en una línea "Candidato P2c no incluido: [entidad] — razón".
 Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiado del caso que la descarta»". Si ningún dato del caso la descarta, no la pongas como descartada.
 ## 4. Lo que dice la evidencia
 Viñetas con [PMID:n] y el nivel indicado en la lista (guía, metaanálisis, ECA…). Señala si las guías discrepan entre sí. Señala si el paciente cae fuera de la población estudiada.
@@ -183,16 +185,16 @@ Cada campo 1 a 2 frases, en español. Deben discrepar de lo obvio cuando haya ra
 
 // ---------- Modo diagnóstico difícil (P2c del skill) ----------
 export const DEEP_PHENOTYPE = `TAREA: convierte el caso en un vector de fenotipo. REGLA ANTI-ANCLAJE: separa los diagnósticos previos o sospechas (etiquetas) de los hallazgos; los hallazgos se escriben SIN mencionar ninguna etiqueta. Responde SOLO con JSON válido:
-{"core": [{"es": "hallazgo objetivo y reproducible, en español", "en": "término clínico en inglés para buscar en HPO", "raro": false}],
+{"core": [{"es": "hallazgo ANORMAL objetivo y reproducible, en español", "en": "término clínico en inglés (como en HPO: ej. weight loss, cholestasis, acholic stools, hyperglycemia)", "raro": false}],
  "soft": [{"es": "hallazgo subjetivo o de una sola vez", "en": ""}],
  "negativos": [{"es": "lo que se buscó y salió ausente o normal, con el estudio", "en": ""}],
  "temporal": "orden en que aparecieron los hallazgos",
  "episodico": false, "exposiciones": "o no reportado",
  "etiquetas_previas": ["diagnósticos o sospechas que trae el caso, con quién los dio si se sabe"]}
-Máximo 10 core. Marca "raro": true en los 3 hallazgos más específicos (no los más llamativos).`;
+Máximo 8 core. Solo hallazgos ANORMALES: no incluyas valores normales o casi normales ni índices calculados (TFGe normal, FIB-4 indeterminado) como hallazgos; agrupa valores que expresan lo mismo (glucosa alta y HbA1c alta = hiperglucemia). Marca "raro": true en los 2 o 3 hallazgos más específicos (los que menos enfermedades producen), no en los más llamativos.`;
 
 export const DEEP_CYCLE = `TAREA: ciclo de investigación diagnóstica. Recibes SOLO el FENOTIPO (sin diagnósticos previos), CANDIDATOS DE MONARCH (coincidencia de fenotipos, si hay), CICLOS PREVIOS y EVIDENCIA. Genera candidatos que expliquen la combinación de hallazgos. Considera también: dos enfermedades comunes en lugar de una rara (Hickam), efectos adversos de fármacos, causas infecciosas, nutricionales, endocrinas y exposiciones con latencia larga. Responde SOLO con JSON válido:
-{"candidatos": [{"entidad": "nombre concreto", "explica": ["copia EXACTA de los hallazgos core que explica"], "no_explica": ["copia EXACTA de los hallazgos core que no explica"], "prueba": "prueba discriminante concreta", "tratable": true, "tiempo_sensible": false, "pmids": ["solo de la EVIDENCIA"], "nivel": "N0|N1|N2|N3"}],
+{"candidatos": [{"entidad": "nombre concreto en español", "entidad_en": "nombre en inglés para PubMed", "explica": ["copia EXACTA de los hallazgos core que explica"], "no_explica": ["copia EXACTA de los hallazgos core que no explica"], "prueba": "prueba discriminante concreta", "tratable": true, "tiempo_sensible": false, "pmids": ["solo de la EVIDENCIA"], "nivel": "N0|N1|N2|N3"}],
  "dos_patologias": "¿dos entidades comunes explican mejor? cuáles o 'no'",
  "residuo": ["hallazgos que ningún candidato explica"],
  "nuevas_busquedas": [{"consulta": "PubMed query in ENGLISH combining 2-3 findings, not a disease name", "terminos": ["palabras clave en inglés"]}]}

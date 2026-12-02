@@ -236,23 +236,27 @@ export function createSources({ getText, parseXML }) {
   // ---------- Fenotipos: texto → HPO (NLM Clinical Tables) → enfermedades (Monarch) ----------
   async function toHPO(term) {
     try {
-      const j = JSON.parse(await getText(`https://clinicaltables.nlm.nih.gov/api/hpo/v3/search?terms=${encodeURIComponent(term)}&maxList=1`, "hpo"));
-      const id = j?.[1]?.[0]; const name = j?.[3]?.[0]?.[0] || j?.[3]?.[0];
+      const j = JSON.parse(await getText(`https://clinicaltables.nlm.nih.gov/api/hpo/v3/search?terms=${encodeURIComponent(term)}&maxList=1&df=id,name`, "hpo"));
+      const id = j?.[1]?.[0]; const disp = j?.[3]?.[0];
+      const name = Array.isArray(disp) ? (disp.find(x => x && !/^HP:\d+$/.test(x)) || disp[disp.length - 1]) : disp;
       return id ? { term, id, name: String(name || id) } : null;
     } catch { return null; }
   }
   async function monarchCandidates(hpoIds, limit = 10) {
     if (!hpoIds.length) return { ok: false, items: [] };
-    const url = `https://api-v3.monarchinitiative.org/v3/api/semsim/search?termset=${encodeURIComponent(hpoIds.join(","))}&group=${encodeURIComponent("Human Diseases")}&limit=${limit}`;
-    try {
+    const base = "https://api-v3.monarchinitiative.org/v3/api/semsim/search";
+    const urls = [`${base}/${encodeURIComponent(hpoIds.join(","))}/${encodeURIComponent("Human Diseases")}?limit=${limit}`,
+      `${base}?termset=${encodeURIComponent(hpoIds.join(","))}&group=${encodeURIComponent("Human Diseases")}&limit=${limit}`];
+    for (const url of urls) try {
       const j = JSON.parse(await getText(url, "monarch"));
       const arr = Array.isArray(j) ? j : (j.items || j.results || []);
       const items = arr.map(x => ({
         id: x.subject?.id || x.subject_id || x.id || "", name: x.subject?.name || x.subject_label || x.name || "",
         score: Math.round((x.score ?? x.similarity?.average_score ?? 0) * 100) / 100,
       })).filter(x => x.name);
-      return { ok: items.length > 0, items };
-    } catch { return { ok: false, items: [] }; }
+      if (items.length) return { ok: true, items };
+    } catch { /* se prueba la otra forma de la dirección */ }
+    return { ok: false, items: [] };
   }
 
   // ---------- Europe PMC genérico (español, texto completo gratuito, libros de referencia) ----------

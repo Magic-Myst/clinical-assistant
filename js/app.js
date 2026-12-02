@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=1.8";
-import { createClient, parseJSONLoose } from "./ai.js?v=1.8";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=1.8";
-import * as P from "./prompts.js?v=1.8";
-import { deidentify } from "./deid.js?v=1.8";
-import { translateQuery, looksSpanish } from "./dict.js?v=1.8";
-import { citationGate, renderMarkdown } from "./markdown.js?v=1.8";
-import { CALCULATORS } from "./calculators.js?v=1.8";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.8";
-import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=1.8";
-import { shrinkImage } from "./images.js?v=1.8";
-export const APP_VERSION = "1.8";
+import { loadSettings, saveSettings } from "./config.js?v=1.9";
+import { createClient, parseJSONLoose } from "./ai.js?v=1.9";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=1.9";
+import * as P from "./prompts.js?v=1.9";
+import { deidentify } from "./deid.js?v=1.9";
+import { translateQuery, looksSpanish } from "./dict.js?v=1.9";
+import { citationGate, renderMarkdown } from "./markdown.js?v=1.9";
+import { CALCULATORS } from "./calculators.js?v=1.9";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.9";
+import { codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=1.9";
+import { shrinkImage } from "./images.js?v=1.9";
+export const APP_VERSION = "1.9";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -176,12 +176,21 @@ async function reviewAnalysis(content, ctx, onWait) {
   const issues = codeChecks(content, { ...ctx, caseText: [ctx.caseText, ctx.calcs, ctx.memoText].filter(Boolean).join("\n") });
   const user = `CASO ORIGINAL:\n${ctx.caseText}\n\n${ctx.calcs || "CÁLCULOS VERIFICADOS: ninguno"}\n\n${ctx.memoText || "MEMO DE IMAGEN: no hay"}\n\n${P.evidenceBlock(ctx.articles || [])}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}» (${i.explicacion})`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
-  const runs = await Promise.allSettled(COUNCIL.map(([task]) => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user }, onWait)));
+  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user }, onWait);
+  const runs = await Promise.allSettled(COUNCIL.map(([task]) => ask(task)));
+  // Reintento único para los revisores que fallaron (límite por minuto): se espera y se piden uno por uno.
+  const failed = runs.map((r, i) => r.status === "rejected" && r.reason?.code !== 401 ? i : -1).filter(i => i >= 0);
+  if (failed.length && failed.length < runs.length + 1) {
+    for (let w = 20; w > 0; w--) { onWait(w); await new Promise(res => setTimeout(res, 1000)); }
+    onWait(0);
+    for (const i of failed) { try { runs[i] = { status: "fulfilled", value: await ask(COUNCIL[i][0]) }; } catch (e) { runs[i] = { status: "rejected", reason: e }; } }
+  }
   const panel = []; const seenModels = new Set();
   runs.forEach((r, i) => {
     if (r.status !== "fulfilled") { onAuthError(r.reason); panel.push({ label: COUNCIL[i][1], ok: false, error: r.reason?.message || "sin respuesta" }); return; }
     let probs = [];
-    try { probs = (parseJSONLoose(r.value.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1).slice(0, 10); } catch { /* respuesta no válida */ }
+    try { probs = (parseJSONLoose(r.value.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1)
+      .filter(p => !(ctx.protect || []).some(x => findLoose(x, p.cita) !== -1)).slice(0, 10); } catch { /* respuesta no válida */ }
     const dup = seenModels.has(r.value.model); seenModels.add(r.value.model);
     panel.push({ label: COUNCIL[i][1], ok: !dup, dup, model: r.value.model, probs: dup ? [] : probs });
   });
@@ -456,11 +465,11 @@ $("caso-btn").onclick = async () => {
   if (!$("caso-privacidad").checked) return say("Marque la casilla de privacidad para continuar.");
   if (!settings.ACCESS_CODE) { $("activar").hidden = false; $("activar-codigo").focus(); return say("Primero active la inteligencia artificial en el recuadro de arriba. Mientras tanto puede usar Buscar evidencia y Calculadoras."); }
 
-  const btn = $("caso-btn"); busy(btn, true, "Analizando…"); $("deep-btn").disabled = true;
+  const btn = $("caso-btn"); busy(btn, true, "Analizando…");
   out.hidden = true; $("caso-seguimiento").hidden = true;
   const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Leyendo las imágenes con dos modelos", "Estructurando el caso", "Buscando evidencia en PubMed",
-    "Segunda ronda de búsqueda", "Buscando ensayos clínicos", "Consultando fichas técnicas oficiales", "Calculando la prueba clave", "Voces independientes de la junta",
-    "Junta clínica y plan", "Consejo de revisión: modelos de otras familias", "Verificando citas y cifras"]);
+    "Segunda ronda de búsqueda", "Investigación profunda, solo si el caso lo requiere", "Buscando ensayos clínicos", "Consultando fichas técnicas oficiales", "Calculando la prueba clave", "Voces independientes de la junta",
+    "Junta clínica y plan", "Consejo de revisión", "Verificando citas y cifras"]);
   const wait = i => secs => s.note(i, waitText(secs));
 
   try {
@@ -525,43 +534,56 @@ $("caso-btn").onclick = async () => {
     if (sr.preguntas.length) s.done(4, `${sr.preguntas.join("; ")}: ${plural(ev.added || 0, "artículo nuevo", "artículos nuevos")}`);
     else s.skip(4, sr.error ? "no disponible" : "la primera ronda cubrió lo decisivo");
 
-    s.start(5);
-    let trials = [];
-    try { trials = await sources.searchTrials(st.ensayos, { countryFirst: settings.COUNTRY, max: 6 }); s.done(5, `${trials.length} reclutando`); }
-    catch { s.fail(5, "no disponible"); }
+    // Investigación profunda (P2c): solo si se cumple algún criterio de disparo
+    const triggers = p2cTriggers(st, raw, ev);
+    let dr = null;
+    if (triggers.length) {
+      s.start(5, "activada por " + triggers.join(", "));
+      try { dr = await deepResearch(di, calcs, msg => s.note(5, msg), wait(5)); }
+      catch (e) { onAuthError(e); dr = { ok: false, why: "no se pudo completar (" + e.message + ")" }; }
+      if (dr.ok) { ev = mergeEvidence(ev, dr.ev); s.done(5, `${plural(dr.table.length, "candidato", "candidatos")}, ${dr.cycles} ${dr.cycles === 1 ? "ciclo" : "ciclos"}`); }
+      else s.fail(5, dr.why);
+    } else s.skip(5, "no hizo falta: ningún criterio de disparo");
+    const deepText = dr && dr.ok ? `CANDIDATOS DE INVESTIGACIÓN PROFUNDA (P2c, generados sin etiquetas previas; responde a cada uno: aceptar, rechazar o reordenar con razón):\n${dr.tableText}\nDos patologías: ${dr.dual || "no evaluado"}. Residuo: ${dr.residuo.join("; ") || "ninguno"}` : "";
 
     s.start(6);
-    const lab = await officialLabels(st.farmacos);
-    if (lab.list.length) s.done(6, `${lab.labels.size} de ${lab.list.length} fichas, ${plural(lab.inter.length, "interacción documentada", "interacciones documentadas")}`);
-    else s.skip(6, "sin fármacos en el caso");
+    let trials = [];
+    try { trials = await sources.searchTrials(st.ensayos, { countryFirst: settings.COUNTRY, max: 6 }); s.done(6, `${trials.length} reclutando`); }
+    catch { s.fail(6, "no disponible"); }
 
     s.start(7);
-    const forAI = ev.articles.slice(0, Math.min(8, settings.MAX_EVIDENCE_FOR_AI));
-    const kt = await keyTest(st.prueba_clave, ev.articles, wait(7));
-    if (kt.ok) { s.done(7, `${kt.prueba}: si positiva ${kt.res.postPos}%, si negativa ${kt.res.postNeg}%`); if (!forAI.includes(kt.article)) forAI.push(kt.article); }
-    else s.skip(7, kt.why);
-    const calcsAll = [calcs, kt.ok ? kt.text : ""].filter(Boolean).join("\n");
-    const structured = [structured0, "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500), calcsAll, memo].filter(Boolean).join("\n");
+    const lab = await officialLabels(st.farmacos);
+    if (lab.list.length) s.done(7, `${lab.labels.size} de ${lab.list.length} fichas, ${plural(lab.inter.length, "interacción documentada", "interacciones documentadas")}`);
+    else s.skip(7, "sin fármacos en el caso");
 
     s.start(8);
-    const iv = await independentVoices(structured, forAI, wait(8));
-    if (iv.ok) s.done(8, iv.model); else s.skip(8, "no disponible");
+    const deepArts = dr && dr.ok ? dr.table.flatMap(k => k.evidencia).filter((x, i, arr) => arr.findIndex(y => y.pmid === x.pmid) === i).slice(0, 3) : [];
+    const forAI = [...ev.articles.filter(x => !deepArts.some(d => d.pmid === x.pmid)).slice(0, Math.min(8, settings.MAX_EVIDENCE_FOR_AI) - deepArts.length), ...deepArts];
+    const kt = await keyTest(st.prueba_clave, ev.articles, wait(8));
+    if (kt.ok) { s.done(8, `${kt.prueba}: si positiva ${kt.res.postPos}%, si negativa ${kt.res.postNeg}%`); if (!forAI.includes(kt.article)) forAI.push(kt.article); }
+    else s.skip(8, kt.why);
+    const calcsAll = [calcs, kt.ok ? kt.text : ""].filter(Boolean).join("\n");
+    const structured = [structured0, "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500), calcsAll, memo, deepText].filter(Boolean).join("\n");
 
     s.start(9);
+    const iv = await independentVoices(structured, forAI, wait(9));
+    if (iv.ok) s.done(9, iv.model); else s.skip(9, "no disponible");
+
+    s.start(10);
     const labShort = lab.inter.length ? "INTERACCIONES DE FICHA (FDA):\n" + lab.inter.map(x => `- ${x.de} + ${x.con}: «${x.texto.slice(0, 160)}»`).join("\n") : "";
     const r2 = await client.complete({ system: P.CORE + "\n\n" + P.CASE_BOARD, maxTokens: 2600,
       user: [structured, voicesText(iv), labShort, P.evidenceBlock(forAI), P.trialsBlock(trials.slice(0, 5))].filter(Boolean).join("\n\n") },
-      "## 9", wait(9), n => s.note(9, `la respuesta se cortó, completando (${n})`));
-    s.done(9, r2.model);
-
-    s.start(10);
-    const ctx = { caseText: di.text, calcs: [calcsAll, lab.text].filter(Boolean).join("\n\n"), memoText: memo, articles: forAI };
-    const rv = await reviewAnalysis(r2.content, ctx, wait(10));
-    s.done(10, councilLine(rv));
+      "## 9", wait(10), n => s.note(10, `la respuesta se cortó, completando (${n})`));
+    s.done(10, r2.model);
 
     s.start(11);
+    const ctx = { caseText: di.text, calcs: [calcsAll, lab.text].filter(Boolean).join("\n\n"), memoText: memo, articles: forAI };
+    const rv = await reviewAnalysis(r2.content, ctx, wait(11));
+    s.done(11, councilLine(rv));
+
+    s.start(12);
     const an = analysisHTML(rv.text, forAI, trials);
-    s.done(11, `${an.gate.used.length} citas verificadas${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}`);
+    s.done(12, `${an.gate.used.length} citas verificadas${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}`);
 
     const count = k => forAI.filter(a => a.level === k).length;
     const ficha = `<dl class="ficha">
@@ -570,6 +592,7 @@ $("caso-btn").onclick = async () => {
       <dt>Imágenes</dt><dd>${memos.length ? memos.map(m => (m.both ? "doble lectura" : "una lectura") + " de " + esc(m.modalidad || m.name)).join("; ") : "ninguna"}</dd>
       <dt>Datos pendientes que cambian la conducta</dt><dd>${pendientes.length ? pendientes.map(b => esc(b.dato)).join("; ") : "ninguno"}</dd>
       <dt>Hallazgos sin explicar</dt><dd>${(st.residuo || []).length ? st.residuo.map(esc).join("; ") : "ninguno"}</dd>
+      <dt>Investigación profunda</dt><dd>${dr ? (dr.ok ? `activada (${esc(triggers.join(", "))}): ${plural(dr.table.length, "candidato", "candidatos")}, abajo` : "activada, sin completar: " + esc(dr.why)) : "no hizo falta: ningún criterio de disparo"}</dd>
       <dt>Prueba clave</dt><dd>${kt.ok ? `${esc(kt.prueba)} para ${esc(kt.entidad)}: de ${kt.pre}% a ${kt.res.postPos}% si positiva y ${kt.res.postNeg}% si negativa` : esc(kt.why)}</dd>
       <dt>Fármacos e interacciones</dt><dd>${lab.list.length ? `${lab.labels.size} fichas oficiales consultadas, ${plural(lab.inter.length, "interacción documentada", "interacciones documentadas")}${(st.polifarmacia || []).length ? `; ${st.polifarmacia.length} más sugeridas por el modelo` : ""}` : "sin fármacos"}</dd>
       <dt>Exposiciones</dt><dd>${esc(st.exposiciones || "no reportado")}</dd>
@@ -599,7 +622,7 @@ $("caso-btn").onclick = async () => {
     fbContext.caso = { modo: "caso", modelos: [r2.model, iv.model, ...(rv.panel || []).filter(x => x.ok).map(x => x.model)].filter(Boolean), caso: di.text.slice(0, 300), correcciones: rv.applied.length, pendientes: rv.pending.length };
     claudeCtx.caso = { caseText: di.text, calcs: calcsAll, memoText: memo, labelsText: lab.text, articles: forAI, analysis: cleanAnalysis, pending: rv.pending };
     out.hidden = false;
-    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
+    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
       <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</strong></summary>
       ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Descartados por no mencionar los términos clave: ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
       ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
@@ -608,144 +631,115 @@ $("caso-btn").onclick = async () => {
   } catch (e) {
     onAuthError(e);
     out.hidden = false; out.innerHTML = `<div class="notice alert">No se pudo completar el análisis: ${esc(e.message)}</div>`;
-  } finally { busy(btn, false); $("deep-btn").disabled = false; }
+  } finally { busy(btn, false); }
 };
 
 // =====================================================================
-// CASO DE DIAGNÓSTICO DIFÍCIL (P2c del skill): fenotipo primero, anti-anclaje, ciclos acotados
+// INVESTIGACIÓN PROFUNDA (P2c del skill): se activa SOLA dentro del análisis cuando se cumple
+// algún criterio de disparo. Fenotipo primero, sin etiquetas previas, ciclos acotados.
 // =====================================================================
 const HUM = 'NOT (animals[mh] NOT humans[mh]) NOT "retracted publication"[pt]';
-const qq = s => `"${String(s).replace(/["()]/g, "").trim()}"`;
-function comboQueries(findings, max = 3) {
-  const f = findings.filter(x => x && x.en).map(x => x.en);
+const tq = s => String(s || "").replace(/["()[\]]/g, " ").replace(/\s+/g, " ").trim();
+// Combinaciones de hallazgos SIN comillas (PubMed mapea términos) y de menos a más estrictas.
+function comboQueries(findings) {
+  const f = findings.filter(x => x && x.en).map(x => tq(x.en)).slice(0, 5);
   const out = [];
-  for (let i = 0; i < f.length && out.length < max; i++)
-    for (let j = i + 1; j < f.length && out.length < max; j++)
-      for (let k = j + 1; k < f.length && out.length < max; k++)
-        out.push({ label: `Combinación: ${f[i]} + ${f[j]} + ${f[k]}`, term: `${qq(f[i])} AND ${qq(f[j])} AND ${qq(f[k])} ${HUM}`, retmax: 5, terms: [] });
-  if (!out.length && f.length >= 2) out.push({ label: `Combinación: ${f[0]} + ${f[1]}`, term: `${qq(f[0])} AND ${qq(f[1])} ${HUM}`, retmax: 6, terms: [] });
+  const pair = (a, b) => ({ label: `Combinación: ${a} + ${b}`, term: `(${a}) AND (${b}) ${HUM}`, retmax: 4, terms: [] });
+  if (f.length >= 3) out.push({ label: `Combinación: ${f[0]} + ${f[1]} + ${f[2]}`, term: `(${f[0]}) AND (${f[1]}) AND (${f[2]}) ${HUM}`, retmax: 5, terms: [] });
+  if (f.length >= 2) out.push(pair(f[0], f[1]));
+  if (f.length >= 3) out.push(pair(f[0], f[2]), pair(f[1], f[2]));
+  if (f[0]) out.push({ label: `Diagnóstico diferencial: ${f[0]}`, term: `(${f[0]}) AND (differential diagnosis OR etiology) ${HUM}`, retmax: 4, terms: [] });
   return out;
 }
 const normName = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const TRIGGERS = { T1: "ninguna hipótesis explica la mayoría de los hallazgos", T2: "3 o más hipótesis sin prueba que las separe", T3: "odisea diagnóstica",
+  T4: "afecta varios sistemas", T5: "poca evidencia para la hipótesis principal", T6: "falla de 2 o más tratamientos", T7: "sospecha de enfermedad rara", T8: "lo pidió el médico" };
 
-$("deep-btn").onclick = async () => {
-  const raw = $("caso-texto").value.trim(); const out = $("caso-resultado");
-  const say = (html, cls = "warn") => { out.hidden = false; out.innerHTML = `<div class="notice ${cls}">${html}</div>`; };
-  if (raw.length < 40) return say("Describa el caso con más detalle: hallazgos, cronología, estudios hechos y sus resultados.");
-  if (!$("caso-privacidad").checked) return say("Marque la casilla de privacidad para continuar.");
-  if (!settings.ACCESS_CODE) { $("activar").hidden = false; return say("Primero active la inteligencia artificial en el recuadro de arriba."); }
+// Criterios de disparo: los que indica el modelo y los que comprueba la página.
+function p2cTriggers(st, text, ev) {
+  const fired = new Set((st.p2c || []).map(x => String(x).toUpperCase().match(/T\d/)?.[0]).filter(Boolean));
+  if (/nadie sabe|sin diagn[oó]stico|no (?:le )?encuentran|investigaci[oó]n profunda|caso raro|enfermedad rara|odisea/i.test(text)) fired.add("T8");
+  if (ev.articles.length < 3) fired.add("T5");
+  return [...fired].filter(t => TRIGGERS[t]);
+}
 
-  const btn = $("deep-btn"); busy(btn, true, "Investigando…"); $("caso-btn").disabled = true;
-  out.hidden = true; $("caso-seguimiento").hidden = true;
-  const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Vector de fenotipo sin etiquetas previas", "Traduciendo hallazgos a HPO", "Coincidencia de fenotipos (Monarch)",
-    "Ciclo 1: búsqueda por combinaciones y candidatos", "Ciclo 2", "Ciclo 3", "Auditoría de etiquetas previas", "Consejo de revisión: modelos de otras familias", "Verificando citas y cifras"]);
-  const wait = i => secs => s.note(i, waitText(secs));
-  try {
-    s.start(0);
-    const di = deidentify(raw.slice(0, 4000)); const calcs = calcsBlock(di.text);
-    s.done(0, di.removed.length ? "se quitaron " + di.removed.join(", ") : "sin identificadores detectados");
+async function deepResearch(di, calcs, note, onWait) {
+  note("vector de fenotipo sin etiquetas previas");
+  const rp = await client.chat({ system: P.CORE + "\n\n" + P.DEEP_PHENOTYPE, json: true, maxTokens: 1800, user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") }, onWait);
+  const ph = parseJSONLoose(rp.content);
+  const core = (ph.core || []).filter(x => x && x.es).slice(0, 8);
+  if (core.length < 2) return { ok: false, why: "no hubo suficientes hallazgos objetivos" };
+  const labels = ph.etiquetas_previas || [];
 
-    s.start(1);
-    const rp = await client.chat({ system: P.CORE + "\n\n" + P.DEEP_PHENOTYPE, json: true, maxTokens: 1800, user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") }, wait(1));
-    const ph = parseJSONLoose(rp.content);
-    const core = (ph.core || []).filter(x => x && x.es).slice(0, 10);
-    if (core.length < 2) throw new Error("No se identificaron suficientes hallazgos objetivos. Agregue hallazgos con sus valores.");
-    const labels = ph.etiquetas_previas || [];
-    s.done(1, `${plural(core.length, "hallazgo central", "hallazgos centrales")}, ${plural((ph.negativos || []).length, "negativo", "negativos")}; ${plural(labels.length, "etiqueta previa apartada", "etiquetas previas apartadas")} hasta el final`);
+  note("traduciendo hallazgos a HPO y buscando fenotipos parecidos");
+  const hpo = (await Promise.all(core.map(c => c.en ? sources.toHPO(c.en) : null))).filter(Boolean).filter((h, i, arr) => arr.findIndex(x => x.id === h.id) === i);
+  const mon = await sources.monarchCandidates(hpo.map(h => h.id), 10);
 
-    s.start(2);
-    const hpo = (await Promise.all(core.slice(0, 8).map(c => c.en ? sources.toHPO(c.en) : null))).filter(Boolean).filter((h, i, arr) => arr.findIndex(x => x.id === h.id) === i);
-    hpo.length ? s.done(2, `${hpo.length} términos`) : s.skip(2, "no disponible");
+  const phenoText = ["FENOTIPO (sin diagnósticos previos):",
+    "Core: " + core.map(c => c.es + (c.raro ? " [específico]" : "")).join("; "),
+    "Soft: " + (ph.soft || []).map(c => c.es).join("; "),
+    "Negativos (buscados y ausentes): " + (ph.negativos || []).map(c => c.es).join("; "),
+    "Secuencia temporal: " + (ph.temporal || "no indicada"), "Episódico: " + (ph.episodico ? "sí" : "no"),
+    "Exposiciones: " + (ph.exposiciones || "no reportado"), calcs].filter(Boolean).join("\n");
+  const monText = mon.ok ? "CANDIDATOS DE MONARCH (coincidencia de fenotipos):\n" + mon.items.map(m => `- ${m.name} (${m.id}, similitud ${m.score})`).join("\n") : "CANDIDATOS DE MONARCH: no disponible";
 
-    s.start(3);
-    const mon = await sources.monarchCandidates(hpo.map(h => h.id), 10);
-    mon.ok ? s.done(3, `${plural(mon.items.length, "enfermedad", "enfermedades")} con fenotipo parecido`) : s.skip(3, "Monarch no respondió; se sigue sin él");
-
-    const phenoText = [
-      "FENOTIPO (sin diagnósticos previos):",
-      "Core: " + core.map(c => c.es + (c.raro ? " [específico]" : "")).join("; "),
-      "Soft: " + (ph.soft || []).map(c => c.es).join("; "),
-      "Negativos (buscados y ausentes): " + (ph.negativos || []).map(c => c.es).join("; "),
-      "Secuencia temporal: " + (ph.temporal || "no indicada"), "Episódico: " + (ph.episodico ? "sí" : "no"),
-      "Exposiciones: " + (ph.exposiciones || "no reportado"), calcs,
-    ].filter(Boolean).join("\n");
-    const monText = mon.ok ? "CANDIDATOS DE MONARCH (coincidencia de fenotipos, ordenados):\n" + mon.items.map(m => `- ${m.name} (${m.id}, similitud ${m.score})`).join("\n") : "CANDIDATOS DE MONARCH: no disponible";
-
-    // Ciclos
-    const rarest = [...core.filter(c => c.raro), ...core.filter(c => !c.raro)];
-    let ev = { articles: [], retracted: [], offTopic: [], log: [] };
-    const cands = new Map(); let residuo = core.map(c => c.es); let dual = ""; let cycles = 0; let stop = "presupuesto: 3 ciclos";
-    let nextQueries = comboQueries(rarest);
-    if (mon.ok) nextQueries.push(...mon.items.slice(0, 2).map(m => ({ label: `Candidato Monarch: ${m.name}`, term: `${qq(m.name)} AND ${qq(rarest[0].en || rarest[0].es)} ${HUM}`, retmax: 4, terms: [] })));
-    for (let c = 0; c < 3; c++) {
-      const idx = 4 + c; s.start(idx); cycles = c + 1;
-      if (nextQueries.length) ev = mergeEvidence(ev, await sources.searchPubmed(nextQueries, msg => s.note(idx, msg)));
-      const forAI = ev.articles.slice(0, 10);
-      const prev = cands.size ? "CICLOS PREVIOS: candidatos " + [...cands.values()].map(x => x.entidad).join("; ") + ". Residuo: " + residuo.join("; ") : "CICLOS PREVIOS: ninguno";
-      const rc = await client.chat({ system: P.CORE + "\n\n" + P.DEEP_CYCLE, json: true, maxTokens: 2200,
-        user: [phenoText, monText, prev, P.evidenceBlock(forAI)].join("\n\n") }, wait(idx));
-      const j = parseJSONLoose(rc.content);
-      let nuevos = 0;
-      for (const k of (j.candidatos || [])) {
-        if (!k || !k.entidad || !k.prueba) continue; // sin prueba discriminante no es candidato
-        const explica = (k.explica || []).filter(e => core.some(c => findLoose(c.es, e) !== -1 || findLoose(e, c.es) !== -1));
-        const key = normName(k.entidad);
-        if (!cands.has(key)) nuevos++;
-        cands.set(key, { ...k, explica, overlap: Math.round(100 * explica.length / core.length), pmids: (k.pmids || []).filter(p => ev.articles.some(a => a.pmid === String(p))) });
-      }
-      residuo = (j.residuo || []).filter(Boolean); dual = j.dos_patologias || dual;
-      s.done(idx, `${plural(nuevos, "candidato nuevo", "candidatos nuevos")}, residuo: ${residuo.length}`);
-      if (c > 0 && nuevos === 0) { stop = "saturación: un ciclo sin candidatos nuevos"; for (let r = c + 1; r < 3; r++) s.skip(4 + r, "no hizo falta"); break; }
-      const withTest = [...cands.values()].filter(x => x.prueba);
-      if (withTest.length && withTest.length <= 3 && !residuo.length) { stop = "resolución: 3 o menos candidatos, cada uno con su prueba"; for (let r = c + 1; r < 3; r++) s.skip(4 + r, "no hizo falta"); break; }
-      if ([...cands.values()].some(x => x.tiempo_sensible && x.tratable && x.overlap >= 60)) { stop = "escalamiento: candidato tratable y urgente"; for (let r = c + 1; r < 3; r++) s.skip(4 + r, "se priorizó el candidato urgente"); break; }
-      nextQueries = (j.nuevas_busquedas || []).slice(0, 2).map(b => ({ label: `Residuo: ${b.consulta}`, term: `(${b.consulta}) ${HUM}`, retmax: 5, terms: b.terminos || [] }));
+  const rarest = [...core.filter(c => c.raro), ...core.filter(c => !c.raro)];
+  let ev = { articles: [], retracted: [], offTopic: [], log: [] };
+  const cands = new Map(); let residuo = []; let dual = ""; let cycles = 0; let stop = "presupuesto: 3 ciclos";
+  let nextQueries = comboQueries(rarest);
+  if (mon.ok) nextQueries.push(...mon.items.slice(0, 2).map(m => ({ label: `Candidato Monarch: ${m.name}`, term: `(${tq(m.name)}) ${HUM}`, retmax: 3, terms: [] })));
+  const byCand = new Map(); // evidencia encontrada para cada candidato (asignada por código)
+  for (let c = 0; c < 3; c++) {
+    cycles = c + 1; note(`ciclo ${cycles} de 3: buscando por combinaciones de hallazgos`);
+    if (nextQueries.length) ev = mergeEvidence(ev, await sources.searchPubmed(nextQueries));
+    const prev = cands.size ? "CICLOS PREVIOS: candidatos " + [...cands.values()].map(x => x.entidad).join("; ") + ". Residuo: " + residuo.join("; ") : "CICLOS PREVIOS: ninguno";
+    note(`ciclo ${cycles} de 3: generando candidatos`);
+    const rc = await client.chat({ system: P.CORE + "\n\n" + P.DEEP_CYCLE, json: true, maxTokens: 2200,
+      user: [phenoText, monText, prev, P.evidenceBlock(ev.articles.slice(0, 10))].join("\n\n") }, onWait);
+    const j = parseJSONLoose(rc.content);
+    let nuevos = 0; const fresh = [];
+    for (const k of (j.candidatos || [])) {
+      if (!k || !k.entidad || !k.prueba) continue;
+      const explica = (k.explica || []).filter(e => core.some(c2 => findLoose(c2.es, e) !== -1 || findLoose(e, c2.es) !== -1));
+      const key = normName(k.entidad);
+      if (!cands.has(key)) { nuevos++; fresh.push(k); }
+      cands.set(key, { ...k, explica, overlap: Math.round(100 * explica.length / core.length) });
     }
+    // Evidencia propia de cada candidato nuevo: búsqueda por su nombre en inglés + el hallazgo más específico
+    const cq = fresh.filter(k => k.entidad_en).slice(0, 3).map(k => ({ key: normName(k.entidad), q: { label: `Candidato: ${k.entidad_en}`, term: `(${tq(k.entidad_en)}) AND (${tq(rarest[0].en || "")}) ${HUM}`, retmax: 3, terms: [] } }));
+    for (const { key, q } of cq) {
+      const r = await sources.searchPubmed([q]);
+      byCand.set(key, r.articles.slice(0, 3)); ev = mergeEvidence(ev, r);
+    }
+    residuo = (j.residuo || []).filter(Boolean); dual = j.dos_patologias || dual;
+    const all = [...cands.values()];
+    if (c > 0 && nuevos === 0) { stop = "saturación: un ciclo sin candidatos nuevos"; break; }
+    if (all.length && all.length <= 3 && !residuo.length) { stop = "resolución: 3 o menos candidatos, cada uno con su prueba"; break; }
+    if (all.some(x => x.tiempo_sensible && x.tratable && x.overlap >= 60)) { stop = "escalamiento: candidato tratable y urgente"; break; }
+    nextQueries = (j.nuevas_busquedas || []).slice(0, 2).map(b => ({ label: `Residuo: ${b.consulta}`, term: `(${tq(b.consulta)}) ${HUM}`, retmax: 5, terms: [] }));
+  }
+  const table = [...cands.entries()].map(([key, k]) => ({ ...k, evidencia: [...(byCand.get(key) || []), ...ev.articles.filter(a => (k.pmids || []).map(String).includes(a.pmid))].filter((a, i, arr) => arr.findIndex(b => b.pmid === a.pmid) === i).slice(0, 3) }))
+    .sort((a, b) => ((a.tratable && a.tiempo_sensible) ? 0 : a.tratable ? 1 : 2) - ((b.tratable && b.tiempo_sensible) ? 0 : b.tratable ? 1 : 2) || b.overlap - a.overlap).slice(0, 8);
+  const tableText = table.map((k, i) => `${i + 1}. ${k.entidad} (${k.nivel || "?"}): explica ${k.overlap}% de los hallazgos; no explica: ${(k.no_explica || []).join(", ") || "—"}; prueba: ${k.prueba}; ${k.tratable ? "tratable" : "no tratable"}${k.tiempo_sensible ? ", urgente" : ""}${k.evidencia.length ? "; " + k.evidencia.map(a => `[PMID:${a.pmid}]`).join(" ") : ""}`).join("\n");
+  return { ok: true, core, ph, labels, hpo, mon, cycles, stop, table, tableText, residuo, dual, ev };
+}
 
-    // Orden: primero lo tratable y urgente (regla de la cebra tratable), luego por cuánto explica
-    const table = [...cands.values()].sort((a, b) => ((a.tratable && a.tiempo_sensible) ? 0 : a.tratable ? 1 : 2) - ((b.tratable && b.tiempo_sensible) ? 0 : b.tratable ? 1 : 2) || b.overlap - a.overlap).slice(0, 8);
-    const tableMd = "| Orden | Candidato | Nivel | Explica | No explica | Prueba discriminante | Tratable | Evidencia |\n|---|---|---|---|---|---|---|---|\n" +
-      table.map((k, i) => `| ${i + 1} | ${k.entidad} | ${k.nivel || "?"} | ${k.overlap}% (${k.explica.length} de ${core.length}) | ${(k.no_explica || []).join("; ") || "—"} | ${k.prueba} | ${k.tratable ? (k.tiempo_sensible ? "sí, urgente" : "sí") : "no"} | ${k.pmids.map(p => `[PMID:${p}]`).join(" ") || "sin artículo"} |`).join("\n");
-
-    s.start(7);
-    const ra = await client.complete({ system: P.CORE + "\n\n" + P.DEEP_AUDIT, maxTokens: 1600,
-      user: `ETIQUETAS PREVIAS:\n${labels.map(l => "- " + l).join("\n") || "- ninguna"}\n\n${phenoText}\n\nTABLA DE CANDIDATOS:\n${tableMd}\n\nDOS PATOLOGÍAS: ${dual || "no evaluado"}\nRESIDUO: ${residuo.join("; ") || "ninguno"}` },
-      "## Confianza", wait(7));
-    s.done(7, ra.model);
-
-    const forAI = ev.articles.slice(0, 10);
-    const md = `## Candidatos, primero lo tratable y urgente\n${tableMd}\n\n**Dos patologías en lugar de una:** ${dual || "no evaluado"}\n\n**Residuo (hallazgos que nadie explica):** ${residuo.join("; ") || "ninguno"}\n\n${ra.content}`;
-    s.start(8);
-    const ctx = { caseText: di.text, calcs, memoText: "", articles: forAI };
-    const rv = await reviewAnalysis(md, ctx, wait(8));
-    s.done(8, councilLine(rv));
-
-    s.start(9);
-    const an = analysisHTML(rv.text, forAI, []);
-    s.done(9, `${an.gate.used.length} citas verificadas`);
-
-    const ficha = `<dl class="ficha">
-      <dt>Modo</dt><dd>Diagnóstico difícil: fenotipo primero, sin etiquetas previas hasta la auditoría final</dd>
-      <dt>Ciclos</dt><dd>${cycles} de 3; se detuvo por ${esc(stop)}</dd>
-      <dt>Hallazgos centrales</dt><dd>${core.map(c => esc(c.es) + (c.raro ? " (específico)" : "")).join("; ")}</dd>
-      <dt>Negativos</dt><dd>${(ph.negativos || []).map(c => esc(c.es)).join("; ") || "no reportados"}</dd>
-      <dt>Términos HPO</dt><dd>${hpo.length ? hpo.map(h => `${esc(h.name)} (${esc(h.id)})`).join("; ") : "no disponible"}</dd>
-      <dt>Monarch</dt><dd>${mon.ok ? mon.items.slice(0, 5).map(m => esc(m.name)).join("; ") : "no respondió"}</dd>
-      <dt>Etiquetas previas</dt><dd>${labels.map(esc).join("; ") || "ninguna"} (apartadas hasta la auditoría)</dd>
-      <dt>Consejo de revisión</dt><dd>${councilLine(rv)}</dd></dl>`;
-    const clean = rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, "");
-    fbContext.caso = { modo: "diagnostico-dificil", modelos: [rp.model, ra.model, rv.verifier?.model].filter(Boolean), caso: di.text.slice(0, 300), correcciones: rv.applied.length, pendientes: rv.pending.length };
-    claudeCtx.caso = { caseText: di.text, calcs, memoText: "", labelsText: "", articles: forAI, analysis: clean, pending: rv.pending };
-    out.hidden = false;
-    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}<p class="notice warn">Son hipótesis para probar, no hallazgos. Algunas estarán equivocadas: para eso es la prueba discriminante de cada una.</p>${ficha}${an.html}${reviewHTML(rv)}${gradeHTML(forAI)}
-      <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")}</strong></summary>${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${logHTML(ev.log, "por combinaciones de hallazgos")}</details></div>
-      ${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
-    out.scrollIntoView({ behavior: "smooth", block: "start" });
-  } catch (e) {
-    onAuthError(e);
-    out.hidden = false; out.innerHTML = `<div class="notice alert">No se pudo completar la investigación: ${esc(e.message)}</div>`;
-  } finally { busy(btn, false); $("caso-btn").disabled = false; }
-};
+function deepHTML(dr, triggers) {
+  if (!dr) return "";
+  if (!dr.ok) return `<section class="memo"><h2>Investigación profunda</h2><p>Se activó (${esc(triggers.join(", "))}) pero ${esc(dr.why)}.</p></section>`;
+  const row = (k, i) => `<tr><td>${i + 1}</td><td>${esc(k.entidad)}</td><td>${esc(k.nivel || "?")}</td><td class="num">${k.overlap}% (${k.explica.length} de ${dr.core.length})</td><td>${esc((k.no_explica || []).join("; ") || "—")}</td><td>${esc(k.prueba)}</td><td>${k.tratable ? (k.tiempo_sensible ? "sí, prioritario" : "sí") : "no"}</td><td>${k.evidencia.length ? k.evidencia.map(a => `<a class="cite" href="${a.url}" target="_blank" rel="noopener">PMID ${a.pmid}</a>`).join(" ") : "sin artículo"}</td></tr>`;
+  return `<section class="memo deep"><h2>Investigación profunda (se activó sola)</h2>
+    <p class="meta">Motivo: ${esc(triggers.map(t => `${t}, ${TRIGGERS[t]}`).join("; "))}. ${dr.cycles} de 3 ciclos; se detuvo por ${esc(dr.stop)}. Los diagnósticos previos (${esc(dr.labels.join("; ") || "ninguno")}) no se usaron para buscar.</p>
+    <p class="notice warn">Son hipótesis para probar, no hallazgos: para eso está la prueba discriminante de cada una. La columna "Explica" la calcula la página contando los hallazgos centrales que cada candidato cubre.</p>
+    <dl class="ficha"><dt>Hallazgos centrales</dt><dd>${dr.core.map(c => esc(c.es) + (c.raro ? " (específico)" : "")).join("; ")}</dd>
+      <dt>Negativos</dt><dd>${(dr.ph.negativos || []).map(c => esc(c.es)).join("; ") || "no reportados"}</dd>
+      <dt>Términos HPO</dt><dd>${dr.hpo.length ? dr.hpo.map(h => `${esc(h.name)} (${esc(h.id)})`).join("; ") : "no disponible"}</dd>
+      <dt>Monarch</dt><dd>${dr.mon.ok ? dr.mon.items.slice(0, 5).map(m => esc(m.name)).join("; ") : "no respondió; se siguió sin él"}</dd>
+      <dt>Dos patologías</dt><dd>${esc(dr.dual || "no evaluado")}</dd>
+      <dt>Residuo</dt><dd>${dr.residuo.map(esc).join("; ") || "ninguno"}</dd></dl>
+    <div class="table-wrap"><table><thead><tr><th>Orden</th><th>Candidato</th><th>Nivel</th><th>Explica</th><th>No explica</th><th>Prueba discriminante</th><th>Tratable</th><th>Evidencia</th></tr></thead><tbody>${dr.table.map(row).join("")}</tbody></table></div>
+    <p class="hint">Orden: primero lo tratable y prioritario aunque sea menos probable, después lo que más explica.</p></section>`;
+}
 
 // Seguimiento (P8 del skill): solo lo que el dato nuevo toca, con revisión
 $("seg-btn").onclick = async () => {

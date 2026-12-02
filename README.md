@@ -13,6 +13,13 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.9: un solo botón que se adapta a la complejidad
+- **Un solo "Analizar caso".** Se quitó el botón "Caso de diagnóstico difícil". Igual que en el skill (fase P2c), el análisis revisa unos criterios de disparo: ninguna hipótesis explica el cuadro, 3 o más hipótesis sin prueba que las separe, odisea diagnóstica, varios sistemas afectados, poca evidencia, falla de 2 o más tratamientos, sospecha de enfermedad rara, o que el médico lo pida ("nadie sabe qué tiene"). Si se cumple alguno, la investigación profunda se activa sola dentro del mismo análisis y la junta debe aceptar, rechazar o reordenar cada candidato. El paso dice por qué se activó o por qué no hizo falta.
+- **Búsquedas por combinación que sí encuentran.** Sin comillas, de tres hallazgos a pares, más "diagnóstico diferencial" del hallazgo más específico y una búsqueda propia para cada candidato; los artículos se asignan a su candidato por código.
+- **Fenotipo limpio.** Solo hallazgos anormales; los valores normales y los índices calculados ya no cuentan como hallazgos.
+- **HPO y Monarch corregidos.** Los términos HPO muestran su nombre y la consulta a Monarch prueba las dos formas de dirección de su API.
+- **Consejo más robusto.** Los revisores que fallan se reintentan una vez tras 20 segundos, el acta muestra el motivo exacto del fallo y no se "corrige" lo que calcula la propia página.
+
 ### Novedades de la versión 1.8: cuarto revisor y consejo ampliable
 
 - Cuarto revisor automático de otra familia (GLM o Mistral por OpenRouter; respaldo: el modelo gratuito disponible).
