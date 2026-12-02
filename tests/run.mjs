@@ -393,6 +393,19 @@ await t("Worker: sin modelo gratuito de la familia, el revisor toma otra familia
   assert.match(h.tasks.council_d[0], /nemotron-y:free/); assert.match(h.tasks.council_e[0], /command-z:free/); assert.equal(h.openrouter_free_ids.length, 3);
 });
 
+await t("Worker: descarta modelos de música, diminutos y prefiere los grandes (lista real de hoy)", async () => {
+  _resetFreeCache();
+  const real = ["google/lyria-3-pro-preview", "google/lyria-3-clip-preview", "baidu/ernie-5.5-flash-preview:free", "scaledown/toolcall:free", "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "liquid/lfm-3-1.7b:free", "recursive/flint-v1.0:free", "google/gemma-4-26b-a4b-it:free",
+    "google/gemma-4-31b-it:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
+  globalThis.fetch = async u => String(u).includes("/api/v1/models") ? new Response(JSON.stringify({ data: real.map(id => ({ id, pricing: { prompt: "0", completion: "0" } })) }), { status: 200 }) : new Response("{}", { status: 500 });
+  const h = await (await worker.fetch(req("/api/health"), env)).json();
+  assert.ok(!h.openrouter_free_ids.some(x => /lyria|toolcall|lfm|flint|nano/.test(x)), h.openrouter_free_ids.join());
+  assert.equal(h.openrouter_free_ids[0], "nvidia/nemotron-3-ultra-550b-a55b:free");
+  assert.match(h.tasks.council_d[0], /nemotron-3-ultra/); assert.ok(!/lyria/.test(h.tasks.council_e[0]) && !/nemotron-3-ultra/.test(h.tasks.council_e[0]), h.tasks.council_e[0]);
+  assert.ok(h.tasks.council_b.some(x => /gemma-4-31b/.test(x)));
+});
+
 console.log("Sintaxis");
 await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
   const { execFileSync } = await import("node:child_process");
