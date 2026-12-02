@@ -40,7 +40,7 @@ const DEFAULT_PROVIDERS = {
 const TASKS = Object.keys(DEFAULT_PROVIDERS);
 const MAX_IMAGE_CHARS = 1_800_000; // ~1.3 MB por imagen (la página las reduce antes de enviarlas)
 
-const PROXY_HOSTS = new Set(["eutils.ncbi.nlm.nih.gov", "clinicaltrials.gov", "www.ebi.ac.uk", "api.fda.gov", "clinicaltables.nlm.nih.gov", "api-v3.monarchinitiative.org"]);
+const PROXY_HOSTS = new Set(["eutils.ncbi.nlm.nih.gov", "clinicaltrials.gov", "www.ebi.ac.uk", "api.fda.gov", "clinicaltables.nlm.nih.gov", "api-v3.monarchinitiative.org", "wsearch.nlm.nih.gov"]);
 const MAX_INPUT_CHARS = 40000;   // ~10k tokens: protege la cuota gratuita
 const MAX_OUTPUT_TOKENS = 4000;
 
@@ -182,7 +182,7 @@ export default {
 
     if (path === "/api/health") {
       const byTask = Object.fromEntries(TASKS.map(t => [t, providers(env, t).map(p => `${p.name} (${p.model})`)]));
-      return json({ ok: true, version: "1.4", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.5", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);
