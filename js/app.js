@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=1.2";
-import { createClient, parseJSONLoose } from "./ai.js?v=1.2";
-import { createSources, buildQueries } from "./sources.js?v=1.2";
-import * as P from "./prompts.js?v=1.2";
-import { deidentify } from "./deid.js?v=1.2";
-import { translateQuery, looksSpanish } from "./dict.js?v=1.2";
-import { citationGate, renderMarkdown } from "./markdown.js?v=1.2";
-import { CALCULATORS } from "./calculators.js?v=1.2";
-import { calcsBlock } from "./labs.js?v=1.2";
-import { codeChecks, applyFixes, findLoose } from "./verify.js?v=1.2";
-import { shrinkImage } from "./images.js?v=1.2";
-export const APP_VERSION = "1.2";
+import { loadSettings, saveSettings } from "./config.js?v=1.3";
+import { createClient, parseJSONLoose } from "./ai.js?v=1.3";
+import { createSources, buildQueries } from "./sources.js?v=1.3";
+import * as P from "./prompts.js?v=1.3";
+import { deidentify } from "./deid.js?v=1.3";
+import { translateQuery, looksSpanish } from "./dict.js?v=1.3";
+import { citationGate, renderMarkdown } from "./markdown.js?v=1.3";
+import { CALCULATORS } from "./calculators.js?v=1.3";
+import { calcsBlock, bayes } from "./labs.js?v=1.3";
+import { codeChecks, applyFixes, findLoose } from "./verify.js?v=1.3";
+import { shrinkImage } from "./images.js?v=1.3";
+export const APP_VERSION = "1.3";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -156,7 +156,8 @@ document.addEventListener("click", async e => {
 // ---------------- Revisión del análisis (P7): código + segundo modelo ----------------
 const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrecto: "Término médico mal usado", contradice_calculo: "Contradice un cálculo verificado",
   urgencia_sin_criterio: "Urgencia sin criterios", recomendacion_debil: "Recomendación sin respaldo suficiente", nivel_inflado: "Nivel de evidencia inflado",
-  descartado_sin_dato: "Descartado sin dato del caso" };
+  descartado_sin_dato: "Descartado sin dato del caso", contradice_contexto: "Contradice la situación del paciente",
+  dosis_sin_verificar: "Dosis o umbral sin verificar", cita_desviada: "La cita no dice eso" };
 
 async function reviewAnalysis(content, ctx, onWait) {
   const issues = codeChecks(content, { ...ctx, caseText: [ctx.caseText, ctx.calcs, ctx.memoText].filter(Boolean).join("\n") });
@@ -164,11 +165,11 @@ async function reviewAnalysis(content, ctx, onWait) {
   try {
     const r = await client.chat({
       task: "verify", system: P.VERIFY, json: true, maxTokens: 1500,
-      user: `CASO ORIGINAL:\n${ctx.caseText}\n\n${ctx.calcs || "CÁLCULOS VERIFICADOS: ninguno"}\n\n${ctx.memoText || "MEMO DE IMAGEN: no hay"}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
-        issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}» (${i.explicacion})`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 9000)}`,
+      user: `CASO ORIGINAL:\n${ctx.caseText}\n\n${ctx.calcs || "CÁLCULOS VERIFICADOS: ninguno"}\n\n${ctx.memoText || "MEMO DE IMAGEN: no hay"}\n\n${P.evidenceBlock(ctx.articles || [])}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
+        issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}» (${i.explicacion})`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`,
     }, onWait);
     verifier = r;
-    problems = (parseJSONLoose(r.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1).slice(0, 8);
+    problems = (parseJSONLoose(r.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1).slice(0, 10);
   } catch (e) { onAuthError(e); verifierError = e.message; }
   const fx = applyFixes(content, problems);
   const pending = [...fx.notFound,
@@ -254,6 +255,31 @@ function memoHTML(memos) {
     <p class="hint">Descripción estructurada, no un informe radiológico ni anatomopatológico. Requiere revisión de un especialista.</p></section>`).join("");
 }
 
+// Prueba clave: la IA solo extrae sens/esp de un resumen recuperado; la página comprueba que la frase exista y calcula.
+async function keyTest(pc, articles, onWait) {
+  if (!pc || !pc.prueba) return { ok: false, why: "sin prueba clave definida" };
+  const pre = +pc.pretest_pct;
+  if (!(pre > 0 && pre < 100)) return { ok: false, why: "sin probabilidad pre-prueba" };
+  const cands = articles.filter(a => /sensitiv|specificit/i.test(a.abstract)).slice(0, 5);
+  if (!cands.length) return { ok: false, why: "la evidencia recuperada no trae sensibilidad ni especificidad" };
+  try {
+    const block = cands.map(a => `[PMID:${a.pmid}] ${a.title}\n${a.abstract.slice(0, 1400)}`).join("\n\n");
+    const r = await client.chat({ task: "verify", system: P.TEST_ACCURACY, json: true, maxTokens: 600,
+      user: `PRUEBA: ${pc.prueba}\nENTIDAD: ${pc.entidad}\n\nEVIDENCIA:\n${block}` }, onWait);
+    const j = parseJSONLoose(r.content);
+    const art = cands.find(a => a.pmid === String(j.pmid || "").replace(/\D/g, ""));
+    const sens = +j.sens_pct, esp = +j.esp_pct;
+    if (!j.encontrado || !art || !(sens > 0 && esp > 0)) return { ok: false, why: "no se encontraron cifras de exactitud confiables" };
+    const nums = String(j.frase || "").match(/\d+(?:[.,]\d+)?/g) || [];
+    const has = v => nums.some(n => Math.abs(parseFloat(n.replace(",", ".")) - v) < 0.6 || Math.abs(parseFloat(n.replace(",", ".")) * 100 - v) < 0.6);
+    if (findLoose(art.abstract, j.frase) === -1 || !has(sens) || !has(esp)) return { ok: false, why: "las cifras no coinciden con el resumen; no se calculó" };
+    const res = bayes(pre, sens, esp);
+    if (!res) return { ok: false, why: "cifras fuera de rango" };
+    const text = `PRUEBA CLAVE (calculada por la página): ${pc.prueba} para ${pc.entidad}. Pre-prueba ${pre}% (${pc.base_pretest || "estimación"}); sensibilidad ${sens}% y especificidad ${esp}% [PMID:${art.pmid}] → si positiva ${res.postPos}%, si negativa ${res.postNeg}% (LR+ ${res.lrPos}, LR− ${res.lrNeg}).`;
+    return { ok: true, prueba: pc.prueba, entidad: pc.entidad, pre, base: pc.base_pretest, sens, esp, poblacion: j.poblacion, article: art, res, text };
+  } catch (e) { onAuthError(e); return { ok: false, why: "no disponible (" + e.message + ")" }; }
+}
+
 // =====================================================================
 // ANALIZAR CASO (modo M1 del skill)
 // =====================================================================
@@ -278,7 +304,7 @@ $("caso-btn").onclick = async () => {
   const btn = $("caso-btn"); busy(btn, true, "Analizando…");
   out.hidden = true; $("caso-seguimiento").hidden = true;
   const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Leyendo las imágenes con dos modelos", "Estructurando el caso", "Buscando evidencia en PubMed",
-    "Buscando ensayos clínicos", "Junta clínica y plan", "Revisión con un segundo modelo", "Verificando citas"]);
+    "Buscando ensayos clínicos", "Calculando la prueba clave", "Junta clínica y plan", "Revisión con un segundo modelo", "Verificando citas"]);
   const wait = i => secs => s.note(i, waitText(secs));
 
   try {
@@ -308,7 +334,7 @@ $("caso-btn").onclick = async () => {
 
     // Estructura
     s.start(2);
-    const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 1600,
+    const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 2200,
       user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") + (memo ? "\n\n" + memo : "") }, wait(2));
     let st;
     try { st = parseJSONLoose(r1.content); }
@@ -329,42 +355,50 @@ $("caso-btn").onclick = async () => {
     s.start(3);
     let searches = (st.busquedas || []).filter(b => b && b.consulta).slice(0, 4);
     if (!searches.length) searches = [{ proposito: "guia", consulta: translateQuery(di.text.slice(0, 200)).query }];
+    if (!searches.some(b => b.proposito === "guia")) searches[0] = { ...searches[0], proposito: "guia" };
     const focusMap = { guia: "guia", tratamiento: "caso_tx", diagnostico: "caso_dx" };
-    const queries = searches.flatMap(b => buildQueries(b.consulta, { years: settings.YEARS_EVIDENCE, focus: focusMap[b.proposito] || "guia", retmax: 3 })
-      .map(q => ({ ...q, label: `${q.label}: ${b.consulta}` })));
+    const queries = searches.flatMap(b => buildQueries(b.consulta, { years: settings.YEARS_EVIDENCE, guideYears: 8, focus: focusMap[b.proposito] || "guia", retmax: 3,
+      terms: Array.isArray(b.terminos) ? b.terminos.slice(0, 4) : [] }).map(q => ({ ...q, label: `${q.label}: ${b.consulta}` })));
     const ev = await sources.searchPubmed(queries, msg => s.note(3, msg));
-    s.done(3, `${plural(ev.articles.length, "artículo", "artículos")}${ev.retracted.length ? `, ${ev.retracted.length} retractados excluidos` : ""}`);
+    s.done(3, `${plural(ev.articles.length, "artículo pertinente", "artículos pertinentes")}${ev.offTopic.length ? `, ${ev.offTopic.length} fuera de tema descartados` : ""}${ev.retracted.length ? `, ${ev.retracted.length} retractados excluidos` : ""}`);
 
     s.start(4);
     let trials = [];
     try { trials = await sources.searchTrials(st.ensayos, { countryFirst: settings.COUNTRY, max: 6 }); s.done(4, `${trials.length} reclutando`); }
     catch (e) { s.fail(4, "no disponible"); }
 
-    // Junta + plan
+    // Prueba clave (§3.5): sensibilidad y especificidad SOLO de la evidencia; el cálculo lo hace la página
     s.start(5);
     const forAI = ev.articles.slice(0, Math.min(8, settings.MAX_EVIDENCE_FOR_AI));
+    const kt = await keyTest(st.prueba_clave, ev.articles, wait(5));
+    if (kt.ok) { s.done(5, `${kt.prueba}: si positiva ${kt.res.postPos}%, si negativa ${kt.res.postNeg}%`); if (!forAI.includes(kt.article)) forAI.push(kt.article); }
+    else s.skip(5, kt.why);
+    const calcsAll = [calcs, kt.ok ? kt.text : ""].filter(Boolean).join("\n");
+
+    // Junta + plan
+    s.start(6);
     const structured = [
       "CASO ESTRUCTURADO:", st.resumen || "",
       st.marco_previo ? "Marco con el que llega: " + st.marco_previo : "",
       "Diferencial preliminar: " + (st.diferencial || []).map(d => `${d.entidad} (prueba: ${d.prueba || "?"})`).join("; "),
       "Residuo (no explicado): " + (st.residuo || []).join("; "),
       "Bisagras: " + (st.bisagras || []).map(b => `${b.dato} [${b.estado}]: ${b.por_que}`).join("; "),
-      "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500), calcs, memo,
+      "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500), calcsAll, memo,
     ].filter(Boolean).join("\n");
     const r2 = await client.complete({ system: P.CORE + "\n\n" + P.CASE_BOARD, maxTokens: 2600,
-      user: structured + "\n\n" + P.evidenceBlock(forAI) + "\n\n" + P.trialsBlock(trials.slice(0, 5)) }, "## 9", wait(5), n => s.note(5, `la respuesta se cortó, completando (${n})`));
-    s.done(5, r2.model);
+      user: structured + "\n\n" + P.evidenceBlock(forAI) + "\n\n" + P.trialsBlock(trials.slice(0, 5)) }, "## 9", wait(6), n => s.note(6, `la respuesta se cortó, completando (${n})`));
+    s.done(6, r2.model);
 
     // Revisión
-    s.start(6);
-    const ctx = { caseText: di.text, calcs, memoText: memo, articles: forAI };
-    const rv = await reviewAnalysis(r2.content, ctx, wait(6));
-    s.done(6, rv.verifier ? `${plural(rv.applied.length, "corrección", "correcciones")}, ${rv.pending.length} por verificar` : "segundo modelo no disponible");
+    s.start(7);
+    const ctx = { caseText: di.text, calcs: calcsAll, memoText: memo, articles: forAI };
+    const rv = await reviewAnalysis(r2.content, ctx, wait(7));
+    s.done(7, rv.verifier ? `${plural(rv.applied.length, "corrección", "correcciones")}, ${rv.pending.length} por verificar` : "segundo modelo no disponible");
 
     // Citas y presentación
-    s.start(7);
+    s.start(8);
     const an = analysisHTML(rv.text, forAI, trials);
-    s.done(7, `${an.gate.used.length} verificadas${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}`);
+    s.done(8, `${an.gate.used.length} verificadas${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}`);
 
     const count = k => forAI.filter(a => a.level === k).length;
     const ficha = `<dl class="ficha">
@@ -373,15 +407,33 @@ $("caso-btn").onclick = async () => {
       <dt>Imágenes</dt><dd>${memos.length ? memos.map(m => (m.both ? "doble lectura" : "una lectura") + " de " + esc(m.modalidad || m.name)).join("; ") : "ninguna"}</dd>
       <dt>Datos pendientes que cambian la conducta</dt><dd>${pendientes.length ? pendientes.map(b => esc(b.dato)).join("; ") : "ninguno"}</dd>
       <dt>Hallazgos sin explicar</dt><dd>${(st.residuo || []).length ? st.residuo.map(esc).join("; ") : "ninguno"}</dd>
+      <dt>Prueba clave</dt><dd>${kt.ok ? `${esc(kt.prueba)} para ${esc(kt.entidad)}: de ${kt.pre}% a ${kt.res.postPos}% si positiva y ${kt.res.postNeg}% si negativa` : esc(kt.why)}</dd>
+      <dt>Polifarmacia</dt><dd>${(st.polifarmacia || []).length ? plural(st.polifarmacia.length, "interacción a revisar", "interacciones a revisar") + ", abajo" : "no aplica o sin interacciones relevantes"}</dd>
+      <dt>Exposiciones</dt><dd>${esc(st.exposiciones || "no reportado")}</dd>
+      <dt>Estado funcional</dt><dd>${esc(st.funcional || "no reportado")}</dd>
+      <dt>Metas de atención</dt><dd>${esc(st.metas_atencion || "no reportado")}</dd>
+      <dt>Criterio paliativo</dt><dd>${st.paliativo?.activado ? "activado: " + esc(st.paliativo.motivo || "") + ". Conviene plantear en paralelo el plan de confort." : "no activado" + (st.paliativo?.motivo ? ": " + esc(st.paliativo.motivo) : "")}</dd>
       <dt>Revisión automática</dt><dd>${rv.verifier ? `${plural(rv.applied.length, "corrección aplicada", "correcciones aplicadas")}, ${plural(rv.pending.length, "punto por verificar", "puntos por verificar")}` : "solo comprobaciones de la página"}</dd>
       <dt>Citas</dt><dd>${an.gate.used.length} verificadas contra PubMed${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}</dd>
       <dt>Modelos</dt><dd>${esc(r2.model)}${rv.verifier ? " redactó; " + esc(rv.verifier.model) + " revisó" : ""}</dd></dl>`;
+    const ktHTML = kt.ok ? `<h2>Prueba clave, calculada por la página</h2>
+      <p>${esc(kt.prueba)} para ${esc(kt.entidad)}. Probabilidad pre-prueba ${kt.pre}% (${esc(kt.base || "estimación del caso")}). Sensibilidad ${kt.sens}% y especificidad ${kt.esp}% según PMID <a class="cite" href="https://pubmed.ncbi.nlm.nih.gov/${kt.article.pmid}/" target="_blank" rel="noopener">${kt.article.pmid}</a>${kt.poblacion ? ", medidas en " + esc(kt.poblacion) : ""}.</p>
+      <p>Si sale positiva: <strong>${kt.res.postPos}%</strong>. Si sale negativa: <strong>${kt.res.postNeg}%</strong>. Razones de verosimilitud: LR+ ${kt.res.lrPos === Infinity ? "∞" : kt.res.lrPos}, LR− ${kt.res.lrNeg}.</p>
+      <p class="hint">La probabilidad pre-prueba es una estimación de la IA; cámbiela en Calculadoras → Bayes si su juicio clínico es otro. Si ningún resultado cruza su umbral para actuar, la prueba no cambia la conducta.</p>` : "";
+    const ixHTML = (st.polifarmacia || []).length ? `<h2>Interacciones a revisar (5 o más fármacos)</h2><div class="table-wrap"><table><thead><tr><th>Par</th><th>Dirección</th><th>Efecto</th><th>Gravedad</th><th>Manejo</th></tr></thead><tbody>${
+      st.polifarmacia.map(x => `<tr><td>${esc(x.par)}</td><td>${esc(x.direccion)}</td><td>${esc(x.efecto)}</td><td>${esc(x.gravedad)}</td><td>${esc(x.manejo)}</td></tr>`).join("")}</tbody></table></div>
+      <p class="hint">Basado en el conocimiento del modelo, no en la ficha técnica: verifique cada par en la información para prescribir o en una base de interacciones.</p>` : "";
     const calcHTML = calcs ? `<h2>Cálculos hechos por la página, no por la IA</h2><ul>${calcs.split("\n- ").slice(1).map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : "";
+    st.preguntas = st.preguntas || [];
+    const ask = (field, q) => { if (/no reportad/i.test(st[field] || "no reportado") && !st.preguntas.some(x => new RegExp(q.split(" ")[1], "i").test(x))) st.preguntas.push(q); };
+    ask("exposiciones", "¿Qué trabajos ha tenido, incluidos los de hace décadas, y a qué estuvo expuesto (solventes, polvos, metales, pesticidas)?");
+    ask("funcional", "¿Cómo es su estado funcional hoy y cómo era hace 3 y 6 meses?");
+    ask("metas_atencion", "¿Qué metas de atención se han conversado con el paciente o la familia, y quién decide si él no puede?");
     const preguntas = (st.preguntas || []).length ? `<h2>Preguntas para completar el caso</h2><ul>${st.preguntas.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : "";
 
-    lastCase = { structured, analysis: rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, ""), forAI, trials, ctx };
+    lastCase = { structured, kt, analysis: rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, ""), forAI, trials, ctx };
     out.hidden = false;
-    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${an.html}${reviewHTML(rv)}${calcHTML}${preguntas}
+    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${an.html}${reviewHTML(rv)}${ktHTML}${ixHTML}${calcHTML}${preguntas}
       <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</strong></summary>
       ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
       ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}`;

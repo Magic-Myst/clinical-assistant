@@ -13,6 +13,14 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.3
+
+- **Evidencia pertinente:** cada búsqueda lleva términos clave y la página descarta los artículos que no los mencionan; siempre hay una búsqueda de guías del síndrome principal (ventana de 8 años) y otra de exactitud de la prueba clave.
+- **Prueba clave con números (§3.5):** la IA solo extrae sensibilidad y especificidad de un resumen recuperado; la página comprueba que la frase exista y calcula la probabilidad post-prueba.
+- **Revisor más estricto:** recibe la evidencia y busca también citas desviadas, dosis sin verificar y recomendaciones que contradicen la situación del paciente.
+- **Obligatorios del skill en la ficha:** interacciones con 5 o más fármacos, exposiciones, estado funcional, metas de atención y criterio paliativo; si faltan, se agregan como preguntas.
+- Tablas sin barras exteriores, confianza global en una sola línea, `.nojekyll` para publicar sin Jekyll.
+
 ### Novedades de la versión 1.2
 
 - **Enlace personal:** la dirección del Worker ya viene en el código. Basta abrir una vez `https://magic-myst.github.io/clinical-assistant/#k=SU-CODIGO` en cualquier computadora o celular: el código se guarda y desaparece de la barra de direcciones. En **Ajustes → Enlace personal** está el botón para copiarlo.

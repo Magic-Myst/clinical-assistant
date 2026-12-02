@@ -44,11 +44,13 @@ export function renderMarkdown(md) {
     }
     const hm = l.match(/^(#{1,4})\s+(.*)/);
     if (hm) { const lv = Math.min(4, hm[1].length + 1); html.push(`<h${lv}>${inline(hm[2])}</h${lv}>`); i++; continue; }
-    if (/^\s*\|.*\|\s*$/.test(l)) {
+    const SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+    const piped = x => /^\s*\|.*\|\s*$/.test(x);
+    if (piped(l) || (l.includes("|") && SEP.test(lines[i + 1] || ""))) {
       const rows = [];
-      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
-      const cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
-      const body = rows.filter(r => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
+      while (i < lines.length && lines[i].trim() && (piped(lines[i]) || lines[i].includes("|"))) rows.push(lines[i++]);
+      const cells = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+      const body = rows.filter(r => !SEP.test(r) && !/^\s*\|[\s:|-]+\|\s*$/.test(r));
       const [head, ...rest] = body;
       html.push('<div class="table-wrap"><table><thead><tr>' + cells(head).map(c => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>" +
         rest.map(r => "<tr>" + cells(r).map(c => `<td>${inline(c)}</td>`).join("") + "</tr>").join("") + "</tbody></table></div>");

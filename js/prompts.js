@@ -27,7 +27,8 @@ REGLAS (siempre activas):
 17. ORDEN DEL DIFERENCIAL: ordena por probabilidad Y por gravedad/tratabilidad (lo grave y tratable que no se puede pasar por alto va arriba aunque sea menos probable). No llenes la tabla con entidades que los datos contradicen: menciónalas como descartadas en una línea, con el dato que las descarta.
 18. SOLO DATOS DEL CASO: usa únicamente lo que dice el caso, los CÁLCULOS VERIFICADOS y el MEMO DE IMAGEN. Un dato que no aparece es DESCONOCIDO: escribe "no reportado". Nunca afirmes que un estudio se hizo, salió normal o que alguien revisó algo si el caso no lo dice.
 19. NIVEL N: el nivel N0–N3 de cada artículo lo fija la lista EVIDENCIA; nunca lo subas.
-20. Sé conciso: tablas cortas y viñetas. Nada de relleno. Dosis de urgencia (insulina IV, potasio, líquidos) solo si la urgencia cumple criterios.`;
+20. CONTEXTO DEL PACIENTE: ninguna recomendación puede contradecir su situación (p. ej. nada de restricción calórica con pérdida de peso no intencional o sospecha de cáncer; nada nefrotóxico sin considerar la TFGe; nada que interfiera con una prueba pendiente).
+21. FORMATO: tablas Markdown con | al inicio y al final de cada fila. Sé conciso: tablas cortas y viñetas. Nada de relleno. Dosis de urgencia (insulina IV, potasio, líquidos) solo si la urgencia cumple criterios.`;
 
 // Paso 1 del caso: estructurar y planear búsquedas. Respuesta en JSON.
 export const CASE_STRUCTURE = `TAREA: estructura el caso y planea la búsqueda bibliográfica. NO escribas el plan todavía.
@@ -40,11 +41,17 @@ Responde SOLO con un objeto JSON válido (sin texto fuera de él) con esta forma
  "diferencial": [{"entidad":"nombre concreto","a_favor":"","en_contra":"","prueba":"prueba discriminante"}],
  "residuo": ["hallazgos que ninguna hipótesis explica bien"],
  "bisagras": [{"dato":"","por_que":"qué decisión cambia","estado":"PENDIENTE|DISPONIBLE|INOBTENIBLE"}],
- "busquedas": [{"proposito":"guia|tratamiento|diagnostico","consulta":"PubMed query in ENGLISH using MeSH terms, max 8 words, no filters"}],
+ "busquedas": [{"proposito":"guia|tratamiento|diagnostico","consulta":"PubMed query in ENGLISH using MeSH terms, max 8 words, no filters","terminos":["2 a 4 palabras clave en inglés; un artículo pertinente debe contener al menos una en título o resumen"]}],
+ "prueba_clave": {"prueba":"la prueba que más cambia la decisión","entidad":"para qué entidad","pretest_pct": 0,"base_pretest":"de dónde sale la probabilidad pre-prueba (prevalencia en población comparable o juicio clínico explícito)"},
+ "polifarmacia": [{"par":"fármaco A + fármaco B","direccion":"quién inhibe o induce a quién (A→B y B→A)","efecto":"","gravedad":"mayor|moderada|menor","manejo":""}],
+ "exposiciones": "exposiciones ocupacionales (incluidos trabajos previos) y ambientales del caso, o \"no reportado\"",
+ "funcional": "estado funcional actual y su tendencia, o \"no reportado\"",
+ "metas_atencion": "lo que el caso diga sobre metas, voluntades o pronóstico conversado, o \"no reportado\"",
+ "paliativo": {"activado": false, "motivo": "criterio que lo activa (enfermedad incurable, deterioro funcional rápido, fragilidad, falla de 2 líneas, falla orgánica sin opción, el paciente o la familia lo plantea) o por qué no"},
  "ensayos": "condition in English for ClinicalTrials.gov, or empty",
  "preguntas": ["datos concretos que conviene pedir al médico y por qué"]
 }
-Máximo 6 entidades en el diferencial (ordenadas según la regla 17, sin entidades que los datos contradicen), 4 búsquedas y 5 preguntas. La búsqueda 1 es para la primera entidad del diferencial y la búsqueda 2 para la segunda; las otras, para el tratamiento o la bisagra más importante. "urgencia" es true solo si los datos cumplen criterios de urgencia (convierte unidades primero). Las búsquedas van en inglés.`;
+Máximo 6 entidades en el diferencial (ordenadas según la regla 17, sin entidades que los datos contradicen), 4 búsquedas y 5 preguntas. Búsqueda 1: proposito "guia" sobre el SÍNDROME principal (p. ej. "cholestasis evaluation", "hyperglycemia management type 2 diabetes"). Búsqueda 2: la primera entidad del diferencial con los hallazgos que la sugieren (combinación de hallazgos, no solo el nombre). Búsqueda 3: proposito "diagnostico" sobre la exactitud de la prueba_clave (sensitivity specificity). Búsqueda 4: tratamiento o la segunda entidad. "polifarmacia" solo si toma 5 o más fármacos (si no, lista vacía); máximo 4 pares, los más relevantes. Si exposiciones, funcional o metas_atencion son "no reportado", agrega la pregunta correspondiente. "urgencia" es true solo si los datos cumplen criterios de urgencia (convierte unidades primero). Las búsquedas van en inglés.`;
 
 // Paso 2 del caso: junta clínica + plan, con la evidencia recuperada.
 export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escribe el análisis en Markdown con exactamente estas secciones:
@@ -67,7 +74,8 @@ Qué mejoría esperar y cuándo; retrocesos esperables; qué SÍ indica falla o 
 ## 8. Datos que faltan
 Lista de lo que conviene obtener, cada uno con qué cambiaría.
 ## 9. Confianza global
-Confianza | Cambiaría si | Base.
+Una sola línea: "Confianza: [una banda] | Cambiaría si: [hallazgo concreto] | Base: [en qué se apoya]". No hagas tabla de escenarios.
+Si hay PRUEBA CLAVE con números, úsala en el plan y no la recalcules.
 Escribe las 9 secciones completas; sé breve en 1, 2 y 5 para que alcance el espacio.`;
 
 // Seguimiento: dato nuevo sobre un caso ya analizado.
@@ -142,12 +150,20 @@ Responde SOLO con JSON válido:
 Un hallazgo que solo una lectura menciona es discordante. Valores de laboratorio transcritos distintos son discordantes. Escribe en español.`;
 
 // ---------- Revisor (P7 del skill): otro modelo, lista de verificación cerrada ----------
-export const VERIFY = `Eres un revisor de calidad clínica. Recibes el CASO ORIGINAL, los CÁLCULOS VERIFICADOS, el MEMO DE IMAGEN (si hay), los PROBLEMAS DETECTADOS POR LA PÁGINA y un ANÁLISIS escrito por otro modelo. Busca SOLO estos errores en el ANÁLISIS:
-1. dato_inventado: un resultado, estudio, antecedente o hecho del paciente que NO está en el caso ni en los cálculos ni en el memo (ej. "lactato normal" si el caso no lo dice).
-2. termino_incorrecto: un término médico usado con un significado equivocado (ej. llamar "Mallory-Weiss" a una obstrucción biliar).
+export const VERIFY = `Eres un revisor de calidad clínica. Recibes el CASO ORIGINAL, los CÁLCULOS VERIFICADOS, el MEMO DE IMAGEN (si hay), la EVIDENCIA (resúmenes), los PROBLEMAS DETECTADOS POR LA PÁGINA y un ANÁLISIS escrito por otro modelo. Busca SOLO estos errores en el ANÁLISIS:
+1. dato_inventado: un resultado, estudio, antecedente o hecho del paciente que NO está en el caso ni en los cálculos ni en el memo.
+2. termino_incorrecto: un término médico con un significado equivocado (ej. llamar esteatorrea a la acolia, "Mallory-Weiss" a una obstrucción biliar).
 3. contradice_calculo: algo que contradice los CÁLCULOS VERIFICADOS.
 4. urgencia_sin_criterio: alerta o manejo de urgencia sin que los datos cumplan criterios.
-5. recomendacion_debil: un tratamiento recomendado como establecido sin respaldo de guía (ej. suplementos como "N0").
+5. recomendacion_debil: tratamiento presentado como establecido sin respaldo de guía, o un paso que no corresponde (ej. colecistectomía cuando hay dilatación de la vía biliar sin aclarar coledocolitiasis).
+6. contradice_contexto: recomendación que perjudica a este paciente (ej. dieta hipocalórica con pérdida de peso no intencional o sospecha de cáncer; ajuste de dosis sin indicación según la TFGe).
+7. dosis_sin_verificar: una dosis, frecuencia o umbral numérico de tratamiento que no aparece en la EVIDENCIA y no lleva "(verificar en guía/IPP)"; el reemplazo es la misma frase con esa marca añadida.
+8. cita_desviada: lo que el análisis atribuye a un [PMID:n] no lo dice el resumen de ese artículo en la EVIDENCIA (cifra, población o conclusión distinta).
 Incluye también cada PROBLEMA DETECTADO POR LA PÁGINA.
 Responde SOLO con JSON válido: {"problemas": [{"tipo": "", "cita": "frase EXACTA copiada del análisis, 5 a 25 palabras", "explicacion": "breve", "reemplazo": "texto que sustituye a la cita, corregido; vacío para borrarla"}]}
-Máximo 8 problemas, los más graves primero. Si no hay problemas: {"problemas": []}. No marques como error lo que sí está en el caso. Escribe en español.`;
+Máximo 10 problemas, los más graves primero. Si no hay problemas: {"problemas": []}. No marques como error lo que sí está en el caso o en la evidencia. Escribe en español.`;
+
+// Sensibilidad y especificidad de la prueba clave, SOLO desde la evidencia recuperada (la página hace el cálculo).
+export const TEST_ACCURACY = `Busca en la EVIDENCIA la sensibilidad y especificidad de la PRUEBA para la ENTIDAD indicada. Usa solo cifras que aparezcan textualmente en un resumen. Responde SOLO con JSON válido:
+{"encontrado": true, "sens_pct": 0, "esp_pct": 0, "pmid": "", "poblacion": "en quién se midió", "frase": "frase exacta del resumen con las cifras"}
+Si ningún resumen trae ambas cifras: {"encontrado": false}. No uses conocimiento propio.`;

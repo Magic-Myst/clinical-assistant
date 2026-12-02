@@ -42,19 +42,31 @@ export const FOCUS_BUCKETS = {
   caso_dx: ["dx", "ma"],
 };
 
-export function buildQueries(q, { years = 5, focus = "general", retmax = 5, now = new Date() } = {}) {
+export function buildQueries(q, { years = 5, guideYears = years, focus = "general", retmax = 5, terms = [], now = new Date() } = {}) {
   const y0 = now.getFullYear() - years;
   const date = `("${y0}"[dp] : "3000"[dp])`;
+  const gdate = `("${now.getFullYear() - Math.max(years, guideYears)}"[dp] : "3000"[dp])`;
   const base = `(${q.trim()})`;
   const all = {
-    guia: { label: "Guías", term: `${base} AND (guideline[pt] OR practice guideline[pt] OR consensus[ti] OR "position statement"[ti] OR "standards of care"[ti] OR guideline*[ti]) AND ${date} ${HUMANS}` },
+    guia: { label: "Guías", term: `${base} AND (guideline[pt] OR practice guideline[pt] OR consensus[ti] OR "position statement"[ti] OR "standards of care"[ti] OR guideline*[ti]) AND ${gdate} ${HUMANS}` },
     ma: { label: "Metaanálisis y revisiones sistemáticas", term: `${base} AND (systematic[sb] OR meta-analysis[pt]) AND ${date} ${HUMANS}` },
     eca: { label: "Ensayos aleatorizados", term: `${base} AND randomized controlled trial[pt] AND ${date} ${HUMANS}` },
     dx: { label: "Diagnóstico (filtro clínico de PubMed)", term: `${base} AND diagnosis/narrow[filter] AND ${date} ${HUMANS}` },
     px: { label: "Pronóstico (filtro clínico de PubMed)", term: `${base} AND prognosis/narrow[filter] AND ${date} ${HUMANS}` },
     otros: { label: "Otros estudios recientes", term: `${base} AND ${date} ${HUMANS}` },
   };
-  return (FOCUS_BUCKETS[focus] || FOCUS_BUCKETS.general).map(k => ({ key: k, ...all[k], retmax: k === "otros" ? Math.min(3, retmax) : retmax }));
+  return (FOCUS_BUCKETS[focus] || FOCUS_BUCKETS.general).map(k => ({ key: k, ...all[k], terms, retmax: k === "otros" ? Math.min(3, retmax) : retmax }));
+}
+
+// ---------- Pertinencia ----------
+// Un término coincide si todas sus palabras significativas aparecen (por su raíz) en título o resumen.
+const fold = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+export function isRelevant(article, terms) {
+  const list = (terms || []).filter(t => t && t.trim());
+  if (!list.length) return true;
+  const text = fold(article.title + " " + article.abstract);
+  return list.some(t => fold(t).split(/[^a-z0-9-]+/).filter(w => w.length >= 4)
+    .every(w => text.includes(w.slice(0, Math.max(4, w.length - 3)))));
 }
 
 // ---------- PubMed ----------
@@ -127,22 +139,29 @@ export function createSources({ getText, parseXML }) {
   // Ejecuta las consultas (en serie, para respetar el límite de NCBI) y devuelve artículos
   // sin duplicados, ordenados por nivel de evidencia y luego por año.
   async function searchPubmed(queries, onProgress = () => {}) {
-    const ids = new Map(); const log = [];
+    const ids = new Map(); const log = []; const termsById = new Map();
     for (const q of queries) {
       onProgress(`PubMed: ${q.label}…`);
       try {
         const r = await esearch(q.term, q.retmax);
         log.push({ label: q.label, term: q.term, found: r.count, used: r.ids.length });
-        for (const id of r.ids) if (!ids.has(id)) ids.set(id, q.label);
+        for (const id of r.ids) {
+          if (!ids.has(id)) ids.set(id, q.label);
+          if (q.terms?.length) termsById.set(id, [...(termsById.get(id) || []), ...q.terms]);
+        }
       } catch (e) {
         log.push({ label: q.label, term: q.term, error: String(e.message || e) });
       }
     }
     const arts = await efetch([...ids.keys()]);
     const retracted = arts.filter(a => a.retracted);
-    const kept = arts.filter(a => !a.retracted)
+    let offTopic = arts.filter(a => !a.retracted && !isRelevant(a, termsById.get(a.pmid)));
+    // Si el filtro dejaría menos de 3 artículos, no se aplica (mejor algo que nada), y se avisa.
+    const relaxed = offTopic.length > 0 && arts.length - retracted.length - offTopic.length < 3;
+    if (relaxed) offTopic = [];
+    const kept = arts.filter(a => !a.retracted && !offTopic.includes(a))
       .sort((a, b) => a.rank - b.rank || (+b.year || 0) - (+a.year || 0));
-    return { articles: kept, retracted, log };
+    return { articles: kept, retracted, offTopic, relaxed, log };
   }
 
   async function searchTrials(condition, { countryFirst = "Mexico", max = 8 } = {}) {

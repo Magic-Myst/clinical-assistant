@@ -75,3 +75,13 @@ export function calcsBlock(text) {
   const c = verifiedCalcs(text);
   return c.length ? "CÁLCULOS VERIFICADOS POR LA PÁGINA (correctos; úsalos tal cual y no los contradigas):\n- " + c.join("\n- ") : "";
 }
+
+// Probabilidad post-prueba (sección 3.5 del skill). Entradas en porcentaje.
+export function bayes(prePct, sensPct, espPct) {
+  const p = prePct / 100, se = sensPct / 100, sp = espPct / 100;
+  if (!(p > 0 && p < 1 && se > 0 && se <= 1 && sp > 0 && sp <= 1)) return null;
+  const lrp = sp === 1 ? Infinity : se / (1 - sp), lrn = (1 - se) / sp;
+  const post = lr => { if (lr === Infinity) return 1; const o = p / (1 - p) * lr; return o / (1 + o); };
+  const r1 = x => Math.round(x * 1000) / 10;
+  return { lrPos: lrp === Infinity ? Infinity : Math.round(lrp * 100) / 100, lrNeg: Math.round(lrn * 100) / 100, postPos: r1(post(lrp)), postNeg: r1(post(lrn)) };
+}

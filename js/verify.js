@@ -30,7 +30,9 @@ export function codeChecks(analysis, { caseText = "", articles = [] } = {}) {
 
   for (const line of analysis.split("\n")) {
     // "Descartado: X — «texto del caso»": el texto debe existir en el caso.
-    if (/descartad/i.test(line)) {
+    const bare = line.replace(/[*_#>|-]/g, " ").replace(/\s+/g, " ").trim();
+    const isHeader = /^descartad[oa]s?\s*:?$/i.test(bare) || /\bning[uú]n[oa]?\b.*descart|descart.*\bning[uú]n[oa]?\b/i.test(bare);
+    if (/descartad/i.test(line) && !isHeader && /^descartad/i.test(bare)) {
       const quotes = [...line.matchAll(/[«"“]([^»"”]{4,})[»"”]/g)].map(m => m[1]);
       if (!quotes.length) {
         issues.push({ tipo: "descartado_sin_dato", cita: line.replace(/^[-*\s]+/, "").slice(0, 160),

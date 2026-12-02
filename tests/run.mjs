@@ -5,10 +5,10 @@ import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
-import { buildQueries, classify, createSources } from "../js/sources.js";
+import { buildQueries, classify, createSources, isRelevant } from "../js/sources.js";
 import worker, { parseWait } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
-import { verifiedCalcs, extractLabs } from "../js/labs.js";
+import { verifiedCalcs, extractLabs, bayes } from "../js/labs.js";
 import { codeChecks, applyFixes, findLoose } from "../js/verify.js";
 
 let pass = 0, fail = 0;
@@ -111,6 +111,25 @@ await t("Aplica correcciones tolerando formato y acentos; ignora citas que no ex
   assert.match(renderMarkdown(r.text), /<mark class="fix"/);
 });
 await t("findLoose ignora acentos y mayúsculas", () => assert.notEqual(findLoose("Síndrome de MALLORY-WEISS (obstrucción)", "sindrome de mallory-weiss"), -1));
+
+
+console.log("Versión 1.3");
+await t("Filtro de pertinencia por términos clave", () => {
+  const a = { title: "Radiomics for pancreatic cancer detection", abstract: "CT radiomics..." };
+  assert.ok(isRelevant(a, ["pancreatic cancer", "new-onset diabetes"]));
+  assert.ok(!isRelevant({ title: "ABCG2 polymorphism and statin toxicity", abstract: "rs2231142" }, ["cholestasis", "pancreatic cancer"]));
+  assert.ok(isRelevant({ title: "x", abstract: "y" }, []));
+});
+await t("Guías con ventana de 8 años", () => { const q = buildQueries("x", { years: 5, guideYears: 8, focus: "guia", now: new Date("2026-12-02") }); assert.match(q[0].term, /"2018"\[dp\]/); assert.match(q[1].term, /"2021"\[dp\]/); });
+await t("Tablas sin barras exteriores", () => {
+  const h = renderMarkdown("Dato | Impacto\n--- | ---\nCA 19-9 | Sube la sospecha\nINR | Función sintética");
+  assert.match(h, /<table>/); assert.match(h, /<td>CA 19-9<\/td>/); assert.match(h, /<th>Impacto<\/th>/);
+});
+await t("'Descartado:' vacío o 'ninguna se descarta' no es error", () => {
+  assert.equal(codeChecks("**Descartado:**\n\nNinguna entidad se descarta con datos actuales.", { caseText: "x" }).length, 0);
+  assert.equal(codeChecks("Descartados: acidosis láctica (lactato normal).", { caseText: "x" }).length, 1);
+});
+await t("Bayes de la prueba clave", () => { const r = bayes(25, 79, 82); assert.equal(r.postPos, 59.4); assert.equal(r.postNeg, 7.9); assert.equal(bayes(0, 90, 90), null); });
 
 console.log("Worker");
 const env = { ACCESS_CODE: "abc123", GROQ_API_KEY: "g", OPENROUTER_API_KEY: "o", ALLOWED_ORIGIN: "https://doc.github.io" };
