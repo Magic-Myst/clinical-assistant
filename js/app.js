@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=1.4";
-import { createClient, parseJSONLoose } from "./ai.js?v=1.4";
-import { createSources, buildQueries, labelInteractions } from "./sources.js?v=1.4";
-import * as P from "./prompts.js?v=1.4";
-import { deidentify } from "./deid.js?v=1.4";
-import { translateQuery, looksSpanish } from "./dict.js?v=1.4";
-import { citationGate, renderMarkdown } from "./markdown.js?v=1.4";
-import { CALCULATORS } from "./calculators.js?v=1.4";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.4";
-import { codeChecks, applyFixes, findLoose } from "./verify.js?v=1.4";
-import { shrinkImage } from "./images.js?v=1.4";
-export const APP_VERSION = "1.4";
+import { loadSettings, saveSettings } from "./config.js?v=1.5";
+import { createClient, parseJSONLoose } from "./ai.js?v=1.5";
+import { createSources, buildQueries, labelInteractions } from "./sources.js?v=1.5";
+import * as P from "./prompts.js?v=1.5";
+import { deidentify } from "./deid.js?v=1.5";
+import { translateQuery, looksSpanish } from "./dict.js?v=1.5";
+import { citationGate, renderMarkdown } from "./markdown.js?v=1.5";
+import { CALCULATORS } from "./calculators.js?v=1.5";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.5";
+import { codeChecks, applyFixes, findLoose } from "./verify.js?v=1.5";
+import { shrinkImage } from "./images.js?v=1.5";
+export const APP_VERSION = "1.5";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -103,7 +103,7 @@ async function toPubmedQuery(text) {
     try {
       const r = await client.chat({ system: P.TRANSLATE_QUERY, user: text, maxTokens: 500 });
       const q = r.content.trim().split("\n").filter(Boolean).pop().replace(/^["'`]+|["'`]+$/g, "");
-      if (q && q.length < 300) return { query: q, how: "traducida con IA" };
+      if (q && q.length < 300 && !/[«»:]|^#/.test(q) && /[a-z]{3}/i.test(q)) return { query: q, how: "traducida con IA" };
     } catch (e) { onAuthError(e); }
   }
   const t = translateQuery(text);
@@ -727,28 +727,121 @@ $("seg-btn").onclick = async () => {
 };
 
 // =====================================================================
-// BUSCAR EVIDENCIA (modos M2/M3): funciona sin IA
+// BIBLIOTECA POR TEMA (modos M2/M3/M4 del skill): varias fuentes oficiales, funciona sin IA
 // =====================================================================
+const TOPICS_KEY = "asistente-clinico-temas";
+const topicsLoad = () => { try { return JSON.parse(localStorage.getItem(TOPICS_KEY) || "[]"); } catch { return []; } };
+const topicsSave = t => { try { localStorage.setItem(TOPICS_KEY, JSON.stringify(t.slice(0, 30))); return true; } catch { return false; } };
+function renderTopics() {
+  const t = topicsLoad(); const box = $("mis-temas");
+  box.hidden = !t.length;
+  box.innerHTML = t.length ? `<span class="hint">Mis temas:</span>` + t.map((x, i) => `<button type="button" class="chip saved" data-mi="${i}">${esc(x.tema)}<span class="x" data-borrar="${i}" aria-label="Quitar ${esc(x.tema)}">×</span></button>`).join("") : "";
+}
+const epmcHTML = (x, label, isNew) => `<div class="art"><div class="art-side"><span class="lvl">${esc(label)}</span>${esc(x.year)}${x.oa ? "<br>Texto completo gratuito" : ""}${isNew ? '<span class="new-badge">Nuevo</span>' : ""}</div>
+  <div><div class="t"><a href="${x.url}" target="_blank" rel="noopener">${esc(x.title)}</a></div><p class="m">${esc(x.authors)}${x.journal ? ". " + esc(x.journal) : ""}${x.year ? ", " + esc(x.year) : ""}${x.pmid ? ". PMID " + x.pmid : ""}</p></div></div>`;
+
 let lastEvidence = null;
-async function runEvidence(queryOverride) {
+async function runLibrary(queryOverride, saved) {
   const text = $("ev-texto").value.trim(); if (!text && !queryOverride) return;
   const btn = $("ev-btn"); busy(btn, true, "Buscando…");
-  const st = $("ev-estado"); $("ev-resultados").innerHTML = ""; $("ev-ia-zona").hidden = true; $("ev-ia-resultado").hidden = true;
+  const st = $("ev-estado"); $("ev-resultados").innerHTML = ""; $("ev-indice").hidden = true; $("ev-ia-zona").hidden = true; $("ev-ia-resultado").hidden = true; $("ev-guardado").textContent = "";
   try {
     let q = { query: queryOverride, how: "editada por usted" };
     if (!queryOverride) { show(st, "Preparando la búsqueda en inglés…", ""); q = await toPubmedQuery(text); }
     $("ev-query").hidden = false; $("ev-query-input").value = q.query;
     if (q.unknown?.length) show(st, `Revise la búsqueda: no se tradujeron estas palabras: <strong>${esc(q.unknown.join(", "))}</strong>. Puede corregirlas y buscar de nuevo.`, "warn");
     else st.hidden = true;
-    const ev = await sources.searchPubmed(buildQueries(q.query, { years: +$("ev-anios").value, focus: $("ev-enfoque").value }), msg => { btn.textContent = msg; });
-    lastEvidence = { question: text || q.query, articles: ev.articles };
-    $("ev-resultados").innerHTML = evidenceListHTML(ev.articles, ev.retracted) + logHTML(ev.log, q.how);
-    if (ev.articles.length && settings.ACCESS_CODE) $("ev-ia-zona").hidden = false;
+    const years = +$("ev-anios").value, focus = $("ev-enfoque").value, y0 = new Date().getFullYear() - years;
+    const plain = q.query.replace(/\[[a-z]+\]/gi, "").replace(/["()]/g, "").replace(/\b(AND|OR|NOT)\b/g, " ").replace(/\s+/g, " ").trim();
+    btn.textContent = "Consultando 6 fuentes…";
+    const [pub, books, spa, oa, trials, pac, label] = await Promise.allSettled([
+      sources.searchPubmed(buildQueries(q.query, { years, guideYears: 8, focus, retmax: 5 })),
+      sources.searchEPMC(`(${q.query}) AND SRC:NBK`, 5),
+      sources.searchEPMC(`(${q.query}) AND LANG:spa AND PUB_YEAR:[${y0} TO 3000]`, 6),
+      sources.searchEPMC(`(${q.query}) AND OPEN_ACCESS:y AND PUB_YEAR:[${y0} TO 3000]`, 6),
+      sources.searchTrials(plain, { countryFirst: settings.COUNTRY, max: 6 }),
+      sources.medlinePlus(text || plain, 5),
+      focus === "bib_farmacos" ? sources.fetchLabel(plain.split(" ")[0]) : Promise.resolve(null),
+    ]);
+    const val = r => r.status === "fulfilled" ? r.value : null;
+    const ev = val(pub) || { articles: [], retracted: [], log: [] };
+    const seen = new Set(saved?.seen || []);
+    const isNew = id => saved && saved.seen && !seen.has(id);
+    const A = ev.articles;
+    const groups = [
+      ["guias", "Guías y consensos", A.filter(a => a.level === "guia")],
+      ["cochrane", "Revisiones Cochrane", A.filter(a => /cochrane/i.test(a.journal))],
+      ["ma", "Metaanálisis y revisiones sistemáticas", A.filter(a => a.level === "ma" && !/cochrane/i.test(a.journal))],
+      ["eca", "Ensayos aleatorizados", A.filter(a => a.level === "eca")],
+      ["otros", "Otros estudios y revisiones", A.filter(a => !["guia", "ma", "eca"].includes(a.level) && !/cochrane/i.test(a.journal))],
+    ];
+    const sec = (id, title, body, note = "") => `<section id="bib-${id}" class="bib-sec"><h2 class="group-title">${esc(title)}</h2>${note ? `<p class="src-note">${note}</p>` : ""}${body}</section>`;
+    const none = r => r && r.status === "rejected" ? `<p class="src-note">Fuente no disponible en este momento.</p>` : `<p class="src-note">Sin resultados para esta búsqueda.</p>`;
+    let html = ""; const toc = [];
+    for (const [id, title, list] of groups) {
+      if (!list.length) continue;
+      toc.push([id, `${title}, ${list.length}`]);
+      html += sec(id, `${title}, ${list.length}`, list.map(a => articleHTML(a).replace('<div class="art-side">', `<div class="art-side">${isNew(a.pmid) ? '<span class="new-badge">Nuevo</span>' : ""}`)).join(""));
+    }
+    if (!A.length) html += sec("pubmed", "PubMed", none(pub));
+    const add = (id, title, r, mapFn, note) => { const v = val(r); const n = Array.isArray(v) ? v.length : 0; toc.push([id, `${title}, ${n}`]); html += sec(id, `${title}, ${n}`, n ? v.map(mapFn).join("") : none(r), note); };
+    add("libros", "Textos de referencia", books, x => epmcHTML(x, "NCBI Bookshelf", isNew(x.id)), "Capítulos de libros abiertos de la NLM, como StatPearls y GeneReviews: útiles para repasar un tema completo.");
+    add("espanol", "Artículos en español", spa, x => epmcHTML(x, "En español", isNew(x.id)), "Desde Europe PMC; incluye revistas latinoamericanas indexadas.");
+    add("abierto", "Texto completo gratuito", oa, x => epmcHTML(x, x.source === "PPR" ? "Preprint, N3" : "Acceso abierto", isNew(x.id)));
+    const tr = val(trials) || [];
+    toc.push(["ensayos", `Ensayos en curso, ${tr.length}`]);
+    html += sec("ensayos", `Ensayos en curso, ${tr.length}`, tr.length ? tr.map(trialHTML).join("") : none(trials));
+    if (focus === "bib_farmacos") {
+      const L = val(label);
+      toc.push(["ficha", "Ficha técnica"]);
+      html += sec("ficha", "Ficha técnica oficial (FDA)", L ? `<div class="art"><div class="art-side"><span class="lvl">Etiqueta FDA</span>${esc(L.effective.slice(0, 4))}</div><div>
+        <div class="t"><a href="${L.url}" target="_blank" rel="noopener">${esc(L.generic)}</a></div>
+        ${L.boxed ? `<p class="s"><strong>Recuadro de advertencia:</strong> ${esc(L.boxed.slice(0, 500))}</p>` : ""}
+        <p class="s"><strong>Dosis:</strong> ${esc(L.dosage.slice(0, 600))}…</p><p class="s"><strong>Contraindicaciones:</strong> ${esc(L.contraindications.slice(0, 400))}…</p>
+        <details><summary>Ver interacciones de la ficha</summary><pre>${esc(L.interactions.slice(0, 4000))}</pre></details></div></div>` : `<p class="src-note">No se encontró ficha para "${esc(plain.split(" ")[0])}". Escriba el nombre genérico del fármaco.</p>`,
+        "Etiqueta oficial de EE. UU.; la IPP de COFEPRIS puede diferir.");
+    }
+    const pv = val(pac) || [];
+    toc.push(["pacientes", `Para pacientes, ${pv.length}`]);
+    html += sec("pacientes", `Para pacientes, ${pv.length}`, pv.length ? pv.map(x => `<div class="art"><div class="art-side"><span class="lvl">MedlinePlus</span>en español</div><div><div class="t"><a href="${x.url}" target="_blank" rel="noopener">${esc(x.title)}</a></div><p class="s">${esc(x.summary)}…</p></div></div>`).join("") : none(pac),
+      "Información de MedlinePlus.gov (Biblioteca Nacional de Medicina de EE. UU.) para entregar o recomendar a pacientes.");
+    if (ev.retracted?.length) html += `<div class="notice warn">Se excluyeron ${plural(ev.retracted.length, "artículo retractado", "artículos retractados")}.</div>`;
+    html += `<p class="log">El "nivel inicial" es el punto de partida de GRADE según el diseño. El nivel máximo N lo fija la página.</p>` + logHTML(ev.log, q.how);
+
+    $("ev-indice").hidden = false;
+    $("ev-indice").innerHTML = `<span class="hint">Ir a:</span> ` + toc.map(([id, t]) => `<a href="#bib-${id}" data-bib="${id}">${esc(t)}</a>`).join("");
+    $("ev-resultados").innerHTML = html;
+    const newCount = saved?.seen ? A.filter(a => !seen.has(a.pmid)).length : 0;
+    if (saved) {
+      const all = topicsLoad(); const i = all.findIndex(x => x.query === saved.query);
+      if (i >= 0) { all[i].seen = A.map(a => a.pmid); all[i].last = new Date().toISOString(); topicsSave(all); }
+      show(st, saved.seen ? (newCount ? `${plural(newCount, "artículo nuevo", "artículos nuevos")} desde su última consulta de este tema, marcados como Nuevo.` : "Nada nuevo en PubMed desde su última consulta de este tema.") : "Tema guardado.", newCount ? "ok" : "");
+    }
+    lastEvidence = { question: text || q.query, query: q.query, focus, articles: A };
+    if (A.length && settings.ACCESS_CODE) $("ev-ia-zona").hidden = false;
   } catch (e) { show(st, esc(e.message), "alert"); }
   finally { busy(btn, false); }
 }
-$("ev-form").addEventListener("submit", e => { e.preventDefault(); runEvidence(); });
-$("ev-rebuscar").onclick = () => runEvidence($("ev-query-input").value.trim());
+$("ev-form").addEventListener("submit", e => { e.preventDefault(); runLibrary(); });
+$("ev-rebuscar").onclick = () => runLibrary($("ev-query-input").value.trim());
+document.querySelector("#tab-evidencia").addEventListener("click", e => {
+  const chip = e.target.closest("[data-tema]");
+  if (chip) { $("ev-texto").value = chip.dataset.tema; runLibrary(); return; }
+  const del = e.target.closest("[data-borrar]");
+  if (del) { e.stopPropagation(); const t = topicsLoad(); t.splice(+del.dataset.borrar, 1); topicsSave(t); renderTopics(); return; }
+  const mine = e.target.closest("[data-mi]");
+  if (mine) { const t = topicsLoad()[+mine.dataset.mi]; $("ev-texto").value = t.tema; $("ev-enfoque").value = t.focus || "bib_tx"; runLibrary(t.query, t); return; }
+  const a = e.target.closest("[data-bib]");
+  if (a) { e.preventDefault(); document.getElementById("bib-" + a.dataset.bib)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+});
+$("ev-guardar").onclick = () => {
+  if (!lastEvidence) return;
+  const t = topicsLoad().filter(x => x.query !== lastEvidence.query);
+  t.unshift({ tema: $("ev-texto").value.trim() || lastEvidence.query, query: lastEvidence.query, focus: lastEvidence.focus, seen: lastEvidence.articles.map(a => a.pmid), last: new Date().toISOString() });
+  $("ev-guardado").textContent = topicsSave(t) ? "Guardado. La próxima vez se marcará lo nuevo." : "Este navegador no permite guardar.";
+  renderTopics();
+};
+renderTopics();
 
 async function aiSummary({ btn, out, outId, system, user, articles, trials, endMarker }) {
   busy(btn, true, "Leyendo…");
@@ -764,9 +857,10 @@ async function aiSummary({ btn, out, outId, system, user, articles, trials, endM
 }
 $("ev-ia-btn").onclick = () => {
   if (!lastEvidence) return;
-  const items = lastEvidence.articles.slice(0, settings.MAX_EVIDENCE_FOR_AI);
+  const A = lastEvidence.articles;
+  const items = [...A.filter(a => a.level === "guia").slice(0, 4), ...A.filter(a => a.level !== "guia")].slice(0, settings.MAX_EVIDENCE_FOR_AI);
   aiSummary({ btn: $("ev-ia-btn"), out: $("ev-ia-resultado"), outId: "ev-imprimible", articles: items, trials: [], endMarker: "## Confianza",
-    system: P.CORE + "\n\n" + P.EVIDENCE_SYNTHESIS, user: "PREGUNTA: " + deidentify(lastEvidence.question).text + "\n\n" + P.evidenceBlock(items) });
+    system: P.CORE + "\n\n" + P.TOPIC_OVERVIEW, user: "TEMA: " + deidentify(lastEvidence.question).text + "\n\n" + P.evidenceBlock(items) });
 };
 
 // =====================================================================

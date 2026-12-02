@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23234a32'/><path d='M42 20h16v22h22v16H58v22H42V58H20V42h22z' fill='%23f3eedc'/></svg>">
   <link rel="preload" href="fonts/hanken-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/vollkorn-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/styles.css?v=1.4">
+  <link rel="stylesheet" href="css/styles.css?v=1.5">
 </head>
 <body>
   <header class="bar">
@@ -19,7 +19,7 @@
     </div>
     <nav class="container tabs" role="tablist" aria-label="Secciones">
       <button type="button" role="tab" id="t-caso" data-tab="caso" aria-controls="tab-caso" aria-selected="true">Analizar caso</button>
-      <button type="button" role="tab" id="t-evidencia" data-tab="evidencia" aria-controls="tab-evidencia" aria-selected="false">Buscar evidencia</button>
+      <button type="button" role="tab" id="t-evidencia" data-tab="evidencia" aria-controls="tab-evidencia" aria-selected="false">Biblioteca</button>
       <button type="button" role="tab" id="t-novedades" data-tab="novedades" aria-controls="tab-novedades" aria-selected="false">Novedades</button>
       <button type="button" role="tab" id="t-calc" data-tab="calc" aria-controls="tab-calc" aria-selected="false">Calculadoras</button>
       <button type="button" role="tab" id="t-ajustes" data-tab="ajustes" aria-controls="tab-ajustes" aria-selected="false" class="tab-quiet">Ajustes</button>
@@ -107,41 +107,56 @@
       </section>
     </section>
 
-    <!-- ============ BUSCAR EVIDENCIA ============ -->
+    <!-- ============ BIBLIOTECA ============ -->
     <section id="tab-evidencia" class="panel" role="tabpanel" aria-labelledby="t-evidencia" hidden>
       <div class="panel-head">
-        <h1>Buscar evidencia</h1>
-        <p class="lead">Escriba el tema en español. La búsqueda se hace en PubMed en inglés y los resultados se ordenan por nivel: guías, metaanálisis, ensayos aleatorizados y lo demás.</p>
+        <h1>Biblioteca por tema</h1>
+        <p class="lead">Escriba una enfermedad, un diagnóstico, un tratamiento o una palabra clave. La página reúne guías, revisiones Cochrane, metaanálisis, ensayos, textos de referencia, artículos en español, texto completo gratuito, ensayos en curso y material para pacientes.</p>
       </div>
       <form id="ev-form" class="search-form">
-        <label class="visually-hidden" for="ev-texto">Tema o pregunta</label>
-        <input id="ev-texto" name="tema" type="text" placeholder="Agonistas GLP-1 en enfermedad renal crónica diabética">
+        <label class="visually-hidden" for="ev-texto">Tema o palabras clave</label>
+        <input id="ev-texto" name="tema" type="text" placeholder="Hígado graso metabólico, agonistas GLP-1, hiperuricemia…">
         <button class="btn btn-primary" id="ev-btn" type="submit">Buscar</button>
       </form>
       <div class="filters">
         <label>Enfoque
           <select id="ev-enfoque" name="enfoque">
-            <option value="tratamiento">Tratamiento</option>
-            <option value="diagnostico">Diagnóstico</option>
-            <option value="pronostico">Pronóstico</option>
-            <option value="general">General</option>
+            <option value="bib_panorama">Panorama general</option>
+            <option value="bib_dx">Diagnóstico</option>
+            <option value="bib_tx" selected>Tratamiento</option>
+            <option value="bib_px">Pronóstico</option>
+            <option value="bib_farmacos">Fármacos</option>
           </select>
         </label>
         <label>Publicados en los últimos
           <select id="ev-anios" name="anios"><option>3</option><option selected>5</option><option>10</option></select> años
         </label>
       </div>
+      <div class="chips" aria-label="Temas rápidos">
+        <span class="hint">Temas rápidos:</span>
+        <button type="button" class="chip" data-tema="síndrome metabólico">Síndrome metabólico</button>
+        <button type="button" class="chip" data-tema="diabetes tipo 2">Diabetes tipo 2</button>
+        <button type="button" class="chip" data-tema="obesidad">Obesidad</button>
+        <button type="button" class="chip" data-tema="hígado graso metabólico MASLD">Hígado graso (MASLD)</button>
+        <button type="button" class="chip" data-tema="enfermedad renal crónica diabética">ERC diabética</button>
+        <button type="button" class="chip" data-tema="dislipidemia">Dislipidemia</button>
+        <button type="button" class="chip" data-tema="hipertensión arterial">Hipertensión</button>
+        <button type="button" class="chip" data-tema="hiperuricemia y gota">Hiperuricemia y gota</button>
+      </div>
+      <div id="mis-temas" class="chips" hidden></div>
       <div id="ev-query" class="query-box" hidden>
         <label for="ev-query-input">Búsqueda enviada a PubMed, en inglés. Puede corregirla:</label>
         <div class="inline-form">
           <input id="ev-query-input" name="query" type="text">
           <button class="btn btn-quiet" id="ev-rebuscar" type="button">Buscar de nuevo</button>
         </div>
+        <div class="actions-row"><button class="btn btn-small" id="ev-guardar" type="button">Guardar este tema</button><span class="hint" id="ev-guardado"></span></div>
       </div>
       <div id="ev-estado" class="notice" hidden></div>
+      <nav id="ev-indice" class="toc" hidden aria-label="Fuentes"></nav>
       <div id="ev-resultados"></div>
       <div id="ev-ia-zona" class="ai-zone" hidden>
-        <button class="btn btn-primary" id="ev-ia-btn" type="button">Resumir y comparar con IA</button>
+        <button class="btn btn-primary" id="ev-ia-btn" type="button">Panorama del tema con IA</button>
         <article id="ev-ia-resultado" class="result" hidden></article>
       </div>
     </section>
@@ -226,11 +241,11 @@
   <footer class="foot">
     <div class="container">
       <p><strong>Borrador de apoyo a la decisión clínica.</strong> No es un diagnóstico ni una prescripción y no sustituye el juicio del médico tratante. Verifique dosis y umbrales en la guía o la información para prescribir vigente.</p>
-      <p class="ver">Versión 1.4</p>
+      <p class="ver">Versión 1.5</p>
     </div>
   </footer>
 
   <noscript><p class="container">Esta herramienta necesita JavaScript activado.</p></noscript>
-  <script type="module" src="js/app.js?v=1.4"></script>
+  <script type="module" src="js/app.js?v=1.5"></script>
 </body>
 </html>

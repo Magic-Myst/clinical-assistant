@@ -226,6 +226,31 @@ await t("El Worker deja pasar las fuentes nuevas", async () => {
     assert.equal((await worker.fetch(req("/api/proxy?url=" + encodeURIComponent(host)), env)).status, 200);
 });
 
+
+console.log("Versión 1.5 (Biblioteca)");
+await t("Europe PMC: libros de referencia, español y acceso abierto", async () => {
+  const { DOMParser } = await import("@xmldom/xmldom");
+  const src = createSources({ parseXML: x => new DOMParser().parseFromString(x, "text/xml"), getText: async url => {
+    if (url.includes("europepmc")) return JSON.stringify({ resultList: { result: [
+      { id: "NBK279012", source: "NBK", title: "Metabolic Syndrome.", authorString: "Swarup S", pubYear: "2024", bookOrReportDetails: { publisher: "StatPearls" } },
+      { id: "38785209", source: "MED", pmid: "38785209", pmcid: "PMC1", title: "Síndrome metabólico en México", journalTitle: "Gac Med Mex", pubYear: "2025", isOpenAccess: "Y" }] } });
+    if (url.includes("wsearch")) return `<nlmSearchResult><list><document url="https://medlineplus.gov/spanish/metabolicsyndrome.html"><content name="title">&lt;span class="qt0"&gt;Síndrome&lt;/span&gt; metabólico</content><content name="FullSummary">El síndrome metabólico es un grupo de factores de riesgo.</content></document></list></nlmSearchResult>`;
+  } });
+  const r = await src.searchEPMC("metabolic syndrome AND SRC:NBK");
+  assert.equal(r[0].url, "https://www.ncbi.nlm.nih.gov/books/NBK279012/"); assert.equal(r[0].journal, "StatPearls");
+  assert.equal(r[1].url, "https://europepmc.org/article/PMC/PMC1"); assert.ok(r[1].oa);
+  const m = await src.medlinePlus("síndrome metabólico");
+  assert.equal(m[0].title, "Síndrome metabólico"); assert.match(m[0].summary, /factores de riesgo/);
+});
+await t("Enfoques de la Biblioteca incluyen Cochrane", () => {
+  const q = buildQueries("metformin", { focus: "bib_tx", guideYears: 8, now: new Date("2026-12-02") });
+  assert.deepEqual(q.map(x => x.key), ["guia", "cochrane", "ma", "eca"]); assert.match(q[1].term, /Cochrane Database Syst Rev/);
+});
+await t("El Worker deja pasar MedlinePlus", async () => {
+  globalThis.fetch = async () => new Response("<x/>", { status: 200 });
+  assert.equal((await worker.fetch(req("/api/proxy?url=" + encodeURIComponent("https://wsearch.nlm.nih.gov/ws/query?db=healthTopicsSpanish&term=asma")), env)).status, 200);
+});
+
 console.log("Presupuesto de tokens (aprox. 1 token ≈ 3.5 caracteres en español)");
 await t("Instrucciones del análisis de caso caben en el límite gratuito", () => {
   const tok = s => Math.round(s.length / 3.5);

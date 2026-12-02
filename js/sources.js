@@ -40,6 +40,11 @@ export const FOCUS_BUCKETS = {
   guia: ["guia", "ma"],           // usados por el análisis de caso
   caso_tx: ["ma", "eca"],
   caso_dx: ["dx", "ma"],
+  bib_panorama: ["guia", "cochrane", "ma", "rev"],
+  bib_dx: ["guia", "dx", "ma"],
+  bib_tx: ["guia", "cochrane", "ma", "eca"],
+  bib_px: ["guia", "px", "ma"],
+  bib_farmacos: ["guia", "eca", "ma"],
 };
 
 export function buildQueries(q, { years = 5, guideYears = years, focus = "general", retmax = 5, terms = [], now = new Date() } = {}) {
@@ -54,6 +59,8 @@ export function buildQueries(q, { years = 5, guideYears = years, focus = "genera
     dx: { label: "Diagnóstico (filtro clínico de PubMed)", term: `${base} AND diagnosis/narrow[filter] AND ${date} ${HUMANS}` },
     px: { label: "Pronóstico (filtro clínico de PubMed)", term: `${base} AND prognosis/narrow[filter] AND ${date} ${HUMANS}` },
     otros: { label: "Otros estudios recientes", term: `${base} AND ${date} ${HUMANS}` },
+    cochrane: { label: "Revisiones Cochrane", term: `${base} AND "Cochrane Database Syst Rev"[ta] AND ${gdate} ${HUMANS}` },
+    rev: { label: "Revisiones narrativas recientes", term: `${base} AND review[pt] NOT systematic[sb] AND ${date} ${HUMANS}` },
   };
   return (FOCUS_BUCKETS[focus] || FOCUS_BUCKETS.general).map(k => ({ key: k, ...all[k], terms, retmax: k === "otros" ? Math.min(3, retmax) : retmax }));
 }
@@ -236,7 +243,30 @@ export function createSources({ getText, parseXML }) {
     } catch { return { ok: false, items: [] }; }
   }
 
-  return { searchPubmed, searchTrials, searchPreprints, fetchLabel, toHPO, monarchCandidates };
+  // ---------- Europe PMC genérico (español, texto completo gratuito, libros de referencia) ----------
+  async function searchEPMC(query, max = 6) {
+    const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=lite&pageSize=${max}&query=${encodeURIComponent(query)}`;
+    const j = JSON.parse(await getText(url, "epmc"));
+    return (j.resultList?.result || []).map(r => ({
+      id: r.id, source: r.source, pmid: r.pmid || "", pmcid: r.pmcid || "", title: String(r.title || "").replace(/<[^>]+>/g, "").replace(/\.$/, ""),
+      authors: r.authorString || "", journal: r.journalTitle || r.bookOrReportDetails?.publisher || "", year: r.pubYear || "",
+      oa: r.isOpenAccess === "Y", doi: r.doi || "",
+      url: r.source === "NBK" ? `https://www.ncbi.nlm.nih.gov/books/${r.id}/` : r.pmcid ? `https://europepmc.org/article/PMC/${r.pmcid}` : `https://europepmc.org/article/${r.source}/${r.id}`,
+    }));
+  }
+
+  // ---------- MedlinePlus en español (material para pacientes, NLM) ----------
+  async function medlinePlus(termEs, max = 5) {
+    const xml = await getText(`https://wsearch.nlm.nih.gov/ws/query?db=healthTopicsSpanish&retmax=${max}&term=${encodeURIComponent(termEs)}`, "medline");
+    const doc = parseXML(xml); const out = [];
+    for (const d of doc.getElementsByTagName("document")) {
+      const get = name => { for (const c of d.getElementsByTagName("content")) if (c.getAttribute("name") === name) return c.textContent.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(); return ""; };
+      out.push({ url: d.getAttribute("url"), title: get("title"), summary: get("FullSummary").slice(0, 280) });
+    }
+    return out.filter(x => x.url && x.title);
+  }
+
+  return { searchPubmed, searchTrials, searchPreprints, fetchLabel, toHPO, monarchCandidates, searchEPMC, medlinePlus };
 }
 
 // Interacciones encontradas en el texto de las fichas oficiales (★★★): para cada par, ¿la ficha de A menciona a B o su clase?

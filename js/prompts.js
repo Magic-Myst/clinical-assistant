@@ -206,3 +206,19 @@ export const DEEP_AUDIT = `TAREA: auditoría de etiquetas previas (ciclo final).
 ## Confianza
 Una línea: "Confianza: [banda] | Cambiaría si: [...] | Base: [...]".
 Estos son hipótesis para probar, no diagnósticos.`;
+
+// Panorama de un tema (Biblioteca): resumen para el médico, solo con la evidencia listada.
+export const TOPIC_OVERVIEW = `TAREA: escribe un panorama del TEMA para un internista, usando SOLO la EVIDENCIA listada. No recomiendes tratamiento para un paciente concreto. Markdown:
+## En pocas líneas
+3 a 4 líneas.
+## Qué dicen las guías
+Sociedad y año de cada guía de la lista, y en qué discrepan si discrepan.
+## Diagnóstico
+Criterios o pruebas que aparezcan en la evidencia.
+## Tratamiento
+Opciones con su respaldo [PMID:n] y su nivel N.
+## Lo nuevo y lo que falta
+Novedades recientes de la lista y preguntas sin respuesta.
+## Confianza
+Una línea: "Confianza: [banda] | Cambiaría si: [...] | Base: [...]".
+Si un apartado no tiene evidencia en la lista, escribe "sin evidencia en esta búsqueda".`;

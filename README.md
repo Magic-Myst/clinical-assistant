@@ -13,6 +13,11 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.5: Biblioteca por tema
+
+La pestaña **Biblioteca** reúne en una sola búsqueda (por enfermedad, diagnóstico, tratamiento o palabra clave):
+guías y consensos, revisiones Cochrane, metaanálisis, ensayos aleatorizados (PubMed); textos de referencia como StatPearls y GeneReviews (NCBI Bookshelf vía Europe PMC); artículos en español y texto completo gratuito (Europe PMC); ensayos en curso (ClinicalTrials.gov); la ficha técnica del fármaco (openFDA, enfoque Fármacos); y material para pacientes en español (MedlinePlus). Tiene temas rápidos de síndrome metabólico y diabetes, **Mis temas** guardados que marcan lo **Nuevo** desde la última consulta, y un **Panorama del tema con IA** que solo cita la evidencia listada. Requiere el Worker 1.5.
+
 ### Novedades de la versión 1.4
 
 - **Verificación por código:** toda cifra estadística (%, HR, OR, sensibilidad…) que se atribuya a un PMID debe aparecer en el resumen de ese artículo; si no, se marca. Las tendencias del propio paciente ("HbA1c 11.8% (hace 8 meses 7.4%)") se calculan por mes. Tabla GRADE preliminar calculada por la página.
