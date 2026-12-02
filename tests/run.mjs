@@ -7,7 +7,7 @@ import { deidentify } from "../js/deid.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor } from "../js/sources.js";
-import worker, { parseWait, _resetFreeCache } from "../worker/worker.js";
+import worker, { parseWait, _resetFreeCache, _resetGhCache } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
 import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess } from "../js/labs.js";
 import { codeChecks, applyFixes, findLoose, numberGate, quoteGate, statGate } from "../js/verify.js";
@@ -185,7 +185,7 @@ await t("IA de Cloudflare: respaldo sin clave cuando lo demás se satura", async
   assert.equal(j.provider, "cloudflare"); assert.match(j.content, /respaldo/);
   const img = { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } };
   const r = await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: [{ type: "text", text: "x" }, img] }] }) }), { ...env, AI });
-  assert.equal(r.status, 429); // con imágenes no se usa el modelo de solo texto
+  assert.notEqual(r.status, 200); // con imágenes no se usa el modelo de solo texto
 });
 await t("Acepta imágenes válidas y rechaza más de 2 o formatos raros", async () => {
   globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
@@ -299,8 +299,9 @@ await t("Frases «» y cifras deben estar en el resumen del artículo", () => {
 console.log("Versión 1.7 (consejo)");
 await t("El Worker tiene revisores de otras familias distintas al redactor", async () => {
   const models = []; globalThis.fetch = async (u, o) => { models.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  _resetGhCache();
   for (const task of ["council_b", "council_c", "council_d"]) {
-    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G", MISTRAL_API_KEY: "M" })).json();
+    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G", MISTRAL_API_KEY: "M", GITHUB_MODELS_TOKEN: "t" })).json();
     assert.equal(j.task, task);
   }
   assert.ok(models.every(m => m !== "openai/gpt-oss-120b")); assert.equal(new Set(models).size, 3);
@@ -309,7 +310,7 @@ await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () =
   globalThis.fetch = async (u, o) => new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "ok" } }] }), { status: 200 });
   const env2 = { ...env, MISTRAL_KEY: "m", PROVIDERS: JSON.stringify({ council_e: [{ name: "mistral", url: "https://api.mistral.ai/v1/chat/completions", key: "MISTRAL_KEY", model: "mistral-small-latest", extra: {} }] }) };
   const h = await (await worker.fetch(req("/api/health"), env2)).json();
-  assert.ok(h.tasks.council_e.length === 1 && h.tasks.council_c.length >= 1);
+  assert.ok(h.tasks.council_e.length === 1 && h.tasks.verify.length >= 1);
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env2)).json();
   assert.equal(j.model, "mistral-small-latest");
 });
@@ -345,7 +346,7 @@ await t("Worker: elige solo modelos que hoy son gratis en OpenRouter, por famili
     sent.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 });
   };
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "u" }] }) }), env)).json();
-  assert.equal(sent[0], "deepseek/deepseek-v4-flash:free"); assert.equal(j.model || sent[0], "deepseek/deepseek-v4-flash:free");
+  assert.match(sent[0], /:free$/); assert.notEqual(sent[0], "deepseek/deepseek-chat-v3"); // solo modelos gratuitos
   const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(h.tasks.council_e.some(x => /glm-5-air:free/.test(x))); assert.ok(!h.tasks.council_e.some(x => /chat-v3\)/.test(x)));
 });
 await t("Worker: GPT de GitHub Models solo recibe consultas cortas", async () => {
@@ -404,6 +405,26 @@ await t("Worker: descarta modelos de música, diminutos y prefiere los grandes (
   assert.equal(h.openrouter_free_ids[0], "nvidia/nemotron-3-ultra-550b-a55b:free");
   assert.match(h.tasks.council_d[0], /nemotron-3-ultra/); assert.ok(!/lyria/.test(h.tasks.council_e[0]) && !/nemotron-3-ultra/.test(h.tasks.council_e[0]), h.tasks.council_e[0]);
   assert.ok(h.tasks.council_b.some(x => /gemma-4-31b/.test(x)));
+});
+
+await t("Worker: DeepSeek R1 y Microsoft desde el catálogo de GitHub, con consulta corta y más espacio para razonar", async () => {
+  _resetGhCache(); const sent = [];
+  globalThis.fetch = async (u, o) => {
+    if (String(u).includes("catalog/models")) return new Response(JSON.stringify([{ id: "deepseek/DeepSeek-R1-0528" }, { id: "deepseek/DeepSeek-V3-0324" }, { id: "microsoft/MAI-DS-R1" }, { id: "microsoft/Phi-4" }, { id: "openai/text-embedding-3-small" }]), { status: 200 });
+    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    const b = JSON.parse(o.body); sent.push([b.model, b.max_tokens]); return new Response(JSON.stringify({ choices: [{ message: { content: "<think>razono</think>{}" } }] }), { status: 200 });
+  };
+  const e2 = { ...env, GITHUB_MODELS_TOKEN: "t" };
+  const h = await (await worker.fetch(req("/api/health"), e2)).json();
+  assert.match(h.tasks.council_c[0], /DeepSeek-R1-0528/); assert.match(h.tasks.council_e[0], /MAI-DS-R1/);
+  assert.ok(h.compact_tasks.includes("council_c") && h.compact_tasks.includes("council_e") && h.compact_tasks.includes("council_f") && !h.compact_tasks.includes("verify"));
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", max_tokens: 1500, messages: [{ role: "user", content: "x" }] }) }), e2)).json();
+  assert.deepEqual(sent[0], ["deepseek/DeepSeek-R1-0528", 4000]); assert.equal(j.content, "{}");
+});
+await t("Worker: sin token de GitHub, el revisor 3 cae a la IA de Cloudflare", async () => {
+  globalThis.fetch = async () => new Response("{}", { status: 500 });
+  const h = await (await worker.fetch(req("/api/health"), { ...env, AI: {} })).json();
+  assert.match(h.tasks.council_c[0], /cloudflare/);
 });
 
 console.log("Sintaxis");

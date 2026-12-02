@@ -32,6 +32,9 @@ const mis = model => ({ name: "mistral", url: MIS, key: "MISTRAL_API_KEY", model
 const GHM = "https://models.github.ai/inference/chat/completions";
 // GitHub Models: gratis pero con tope de ~8,000 tokens por consulta; maxChars evita gastar intentos que no caben.
 const ghm = model => ({ name: "github", url: GHM, key: "GITHUB_MODELS_TOKEN", model, extra: {}, maxChars: 26000 });
+// "gh:patrón" = el primer modelo del catálogo de GitHub Models cuyo nombre coincida (catálogo consultado cada 6 h).
+// minTokens: los modelos que razonan en voz alta (DeepSeek R1, MAI-DS-R1) necesitan más espacio de respuesta.
+const ghp = (pattern, opts = {}) => ({ name: "github", url: GHM, key: "GITHUB_MODELS_TOKEN", model: "gh:" + pattern, extra: {}, maxChars: 26000, ...opts });
 // "free:patrón" = el primer modelo GRATUITO de OpenRouter cuyo nombre coincida (la lista se consulta sola cada 6 h).
 const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "free:" + pattern, extra: {} });
 const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
@@ -42,9 +45,9 @@ const DEFAULT_PROVIDERS = {
   // Consejo: cada revisor es de una familia distinta y tiene respaldos.
   verify: [groq("qwen/qwen3.8-27b"), orf("qwen"), or("openrouter/free")],                                     // Qwen (Alibaba)
   council_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), gem("gemma-3-27b-it"), orf("gemma|gemini")], // Google
-  council_c: [groq("llama-3.3-70b-versatile"), orf("llama"), cf(CF_LLAMA)],                                    // Meta
+  council_c: [ghp("deepseek-r1", { minTokens: 4000 }), ghm("deepseek/deepseek-r1-0528"), ghp("deepseek-v3"), ghp("llama-4|llama-3\\.3"), cf(CF_LLAMA)], // DeepSeek R1 (razonamiento)
   council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), orf("mistral"), orf("any#0")],          // Mistral, o cualquier otra familia
-  council_e: [orf("deepseek"), orf("glm|z-ai"), orf("kimi|moonshot|minimax"), orf("any#1"), or("openrouter/free")], // DeepSeek / GLM, o cualquier otra
+  council_e: [ghp("mai-ds-r1", { minTokens: 4000 }), ghm("microsoft/mai-ds-r1"), ghp("phi-4(?!-mini)"), orf("any#1"), or("openrouter/free")], // Microsoft, o la familia libre que haya
   council_f: [ghm("openai/gpt-4.1"), ghm("openai/gpt-4o"), ghm("openai/gpt-4.1-mini")],                          // GPT (OpenAI)
   vision_a: [groq("qwen/qwen3.8-27b"), mis("mistral-medium-latest"), groq("meta-models/muse-spark-open")],
   vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), ghm("openai/gpt-4.1"), or("openrouter/free")],
@@ -78,13 +81,36 @@ async function freeModels(env = {}) {
   }
   return FREE.ids;
 }
+// Catálogo de GitHub Models (requiere el token). Si no se puede leer, los "gh:" se omiten y quedan los nombres fijos.
+let GHCAT = { until: 0, ids: [], status: "sin consultar" };
+export const _resetGhCache = () => { GHCAT = { until: 0, ids: [], status: "sin consultar" }; };
+async function ghCatalog(env = {}) {
+  if (!env.GITHUB_MODELS_TOKEN) return [];
+  if (Date.now() < GHCAT.until) return GHCAT.ids;
+  GHCAT.until = Date.now() + 5 * 60e3;
+  try {
+    const r = await fetch("https://models.github.ai/catalog/models", { headers: { "Accept": "application/vnd.github+json", "Authorization": `Bearer ${env.GITHUB_MODELS_TOKEN}`, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "asistente-clinico/1.0" } });
+    if (!r.ok) { GHCAT.status = `GitHub respondió ${r.status}`; return GHCAT.ids; }
+    const j = await r.json(); const arr = Array.isArray(j) ? j : (j.data || j.models || []);
+    const ids = arr.filter(m => m && m.id && (!m.supported_output_modalities || m.supported_output_modalities.includes("text")) && !/embed/i.test(m.id)).map(m => m.id);
+    GHCAT = ids.length ? { until: Date.now() + 6 * 3600e3, ids, status: `${ids.length} modelos` } : { ...GHCAT, status: "catálogo vacío" };
+  } catch (e) { GHCAT.status = "no se pudo leer el catálogo: " + String(e?.message || e).slice(0, 80); }
+  return GHCAT.ids;
+}
+
 // Familias que ya tienen revisor propio (Groq, Gemini, GitHub): un "free:any" las evita para que el consejo siga siendo diverso.
 const TAKEN = /qwen|gemini|gemma|llama|gpt|openai/i;
 async function resolveFree(list, env) {
-  if (!list.some(p => p.model.startsWith("free:"))) return list;
-  const ids = await freeModels(env), used = new Set(), out = [];
+  if (!list.some(p => /^(free|gh):/.test(p.model))) return list;
+  const needFree = list.some(p => p.model.startsWith("free:")), needGh = list.some(p => p.model.startsWith("gh:"));
+  const ids = needFree ? await freeModels(env) : [], gh = needGh ? await ghCatalog(env) : [], used = new Set(), out = [];
   for (const p of list) {
-    if (!p.model.startsWith("free:")) { out.push(p); continue; }
+    if (p.model.startsWith("gh:")) {
+      const re = new RegExp(p.model.slice(3), "i"); const id = gh.find(x => re.test(x) && !used.has(x));
+      if (id) { used.add(id); out.push({ ...p, model: id }); }
+      continue;
+    }
+    if (!p.model.startsWith("free:")) { if (!used.has(p.model)) { used.add(p.model); out.push(p); } continue; }
     const pat = p.model.slice(5);
     let id;
     const any = pat.match(/^any#(\d+)$/);
@@ -210,11 +236,12 @@ async function handleChat(req, env, cors) {
 
   let minWait = null; const errors = [];
   for (const p of list) {
-    const body = { model: p.model, messages, max_tokens: maxTokens, temperature: 0.2, ...(p.extra || {}) };
+    const mt = Math.min(MAX_OUTPUT_TOKENS, Math.max(maxTokens, p.minTokens || 0));
+    const body = { model: p.model, messages, max_tokens: mt, temperature: 0.2, ...(p.extra || {}) };
     if (input.json) body.response_format = { type: "json_object" };
     let r = await callProvider(p, env, body);
     if (r.status === 400) { // un parámetro que este modelo no acepta (modo JSON, razonamiento…): reintento mínimo
-      r = await callProvider(p, env, { model: p.model, messages, max_tokens: maxTokens, temperature: 0.2 });
+      r = await callProvider(p, env, { model: p.model, messages, max_tokens: mt, temperature: 0.2 });
     }
     const content = r.data?.choices?.[0]?.message?.content;
     if (r.status === 200 && content && content.trim()) {
@@ -253,7 +280,9 @@ export default {
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
-      return json({ ok: true, version: "1.12", openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
+      const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
+      return json({ ok: true, version: "1.13", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);
