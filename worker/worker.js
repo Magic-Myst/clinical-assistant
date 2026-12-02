@@ -15,7 +15,7 @@
 //                       para cambiar modelos sin tocar el código
 
 // Proveedores por tarea. Cada lista se prueba en orden; si uno está saturado pasa al siguiente.
-//   main    → redacta el análisis      verify → revisa el análisis (otro modelo, otra familia)
+//   main    → redacta el análisis      verify, council_b, council_c → consejo de revisores de otras familias
 //   vision_a / vision_b → dos lectores independientes de imágenes
 const GROQ = "https://api.groq.com/openai/v1/chat/completions";
 const OR = "https://openrouter.ai/api/v1/chat/completions";
@@ -27,6 +27,18 @@ const DEFAULT_PROVIDERS = {
   verify: [
     { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "qwen/qwen3.8-27b", extra: {} },
     { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
+  ],
+  // Consejo de revisores: familias distintas del redactor (GPT-OSS). Si un modelo gratuito desaparece,
+  // la lista pasa al siguiente; openrouter/free elige un modelo gratuito disponible.
+  council_b: [
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "deepseek/deepseek-chat-v3:free", extra: {} },
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "deepseek/deepseek-r1:free", extra: {} },
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "openrouter/free", extra: {} },
+  ],
+  council_c: [
+    { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "llama-3.3-70b-versatile", extra: {} },
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "meta-llama/llama-3.3-70b-instruct:free", extra: {} },
+    { name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "google/gemma-3-27b-it:free", extra: {} },
   ],
   vision_a: [
     { name: "groq", url: GROQ, key: "GROQ_API_KEY", model: "qwen/qwen3.8-27b", extra: {} },
@@ -182,7 +194,7 @@ export default {
 
     if (path === "/api/health") {
       const byTask = Object.fromEntries(TASKS.map(t => [t, providers(env, t).map(p => `${p.name} (${p.model})`)]));
-      return json({ ok: true, version: "1.5", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.6", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

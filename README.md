@@ -13,6 +13,14 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.7: consejo de revisión
+
+- **Tres revisores de familias distintas al redactor** (Qwen, DeepSeek y Llama o Gemma; si un modelo gratuito deja de existir, el Worker pasa al siguiente) revisan cada análisis por separado, sin verse entre sí.
+- **Reglas de consenso:** lo que señalan 2 o más revisores se corrige; lo que detecta el código de la página se corrige si algún revisor propone el arreglo; lo que señala uno solo no se toca y aparece como "Una sola voz: decida usted".
+- **Acta del consejo** en cada resultado: qué modelo revisó, qué se corrigió y por cuántos votos.
+- **Segunda opinión manual** con cuenta gratuita: botones que copian todo el material y abren Claude o ChatGPT.
+- Requiere el Worker 1.6 y la clave `OPENROUTER_API_KEY` (los revisores 2 y 3 dependen de OpenRouter cuando Groq no tiene el modelo).
+
 ### Novedades de la versión 1.6: artículo concreto (modo M9)
 
 En la Biblioteca, pegue un **PMID**, un **DOI**, un enlace de PubMed o el **título** de un artículo (o elija el enfoque "Un artículo concreto"). La página muestra la ficha del artículo con diseño, nivel N, GRADE preliminar y alertas de retracción o fe de erratas; el instrumento que corresponde a su diseño (RoB 2, AMSTAR-2, QUADAS-2, ROBINS-I, AGREE II o CARE); enlace al texto completo gratuito si existe; y artículos relacionados. El botón **¿Es confiable este estudio?** evalúa cada dominio con una frase copiada del resumen: la página comprueba que cada frase y cada cifra aparezcan en el resumen, y el segundo modelo revisa el resto.

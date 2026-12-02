@@ -277,6 +277,29 @@ await t("Frases «» y cifras deben estar en el resumen del artículo", () => {
   assert.equal(statGate("NNT de 20 a tres años.", src)[0].tipo, "cita_desviada");
 });
 
+
+console.log("Versión 1.7 (consejo)");
+await t("El Worker tiene revisores de otras familias distintas al redactor", async () => {
+  const models = []; globalThis.fetch = async (u, o) => { models.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  for (const task of ["council_b", "council_c"]) {
+    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), env)).json();
+    assert.equal(j.task, task);
+  }
+  assert.ok(models.every(m => m !== "openai/gpt-oss-120b")); assert.notEqual(models[0], models[1]);
+});
+await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", async () => {
+  let n = 0; globalThis.fetch = async (u, o) => { n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", messages: [{ role: "user", content: "x" }] }) }), env)).json();
+  assert.equal(j.content, "ok"); assert.equal(n, 2);
+});
+
+console.log("Sintaxis");
+await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
+  const { execFileSync } = await import("node:child_process");
+  for (const f of ["js/app.js", "js/ai.js", "js/sources.js", "js/prompts.js", "js/verify.js", "js/labs.js", "js/markdown.js", "js/calculators.js", "js/deid.js", "js/dict.js", "js/images.js", "js/config.js", "worker/worker.js"])
+    execFileSync(process.execPath, ["--check", f]);
+});
+
 console.log("Presupuesto de tokens (aprox. 1 token ≈ 3.5 caracteres en español)");
 await t("Instrucciones del análisis de caso caben en el límite gratuito", () => {
   const tok = s => Math.round(s.length / 3.5);

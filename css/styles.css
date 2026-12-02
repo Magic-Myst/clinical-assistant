@@ -268,3 +268,6 @@ details.calc[open] > summary::after { content: "Cerrar"; }
 .toc a { color: var(--color-ink-2); text-decoration-color: var(--color-rule-2); }
 .new-badge { display: block; color: var(--color-accent); font-weight: 600; }
 .src-note { font-size: var(--text-sm); color: var(--color-muted); max-width: var(--measure); }
+
+.panel-list { margin: var(--space-xs) 0 var(--space-md); padding-left: 1.1em; font-size: var(--text-sm); color: var(--color-ink-2); }
+.review h3 { margin-top: var(--space-lg); }
