@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=1.3";
-import { createClient, parseJSONLoose } from "./ai.js?v=1.3";
-import { createSources, buildQueries } from "./sources.js?v=1.3";
-import * as P from "./prompts.js?v=1.3";
-import { deidentify } from "./deid.js?v=1.3";
-import { translateQuery, looksSpanish } from "./dict.js?v=1.3";
-import { citationGate, renderMarkdown } from "./markdown.js?v=1.3";
-import { CALCULATORS } from "./calculators.js?v=1.3";
-import { calcsBlock, bayes } from "./labs.js?v=1.3";
-import { codeChecks, applyFixes, findLoose } from "./verify.js?v=1.3";
-import { shrinkImage } from "./images.js?v=1.3";
-export const APP_VERSION = "1.3";
+import { loadSettings, saveSettings } from "./config.js?v=1.4";
+import { createClient, parseJSONLoose } from "./ai.js?v=1.4";
+import { createSources, buildQueries, labelInteractions } from "./sources.js?v=1.4";
+import * as P from "./prompts.js?v=1.4";
+import { deidentify } from "./deid.js?v=1.4";
+import { translateQuery, looksSpanish } from "./dict.js?v=1.4";
+import { citationGate, renderMarkdown } from "./markdown.js?v=1.4";
+import { CALCULATORS } from "./calculators.js?v=1.4";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=1.4";
+import { codeChecks, applyFixes, findLoose } from "./verify.js?v=1.4";
+import { shrinkImage } from "./images.js?v=1.4";
+export const APP_VERSION = "1.4";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -294,6 +294,116 @@ $("caso-ejemplo").onclick = () => { $("caso-texto").value = EJEMPLO; updateCount
 const updateCounter = () => { const n = $("caso-texto").value.length; $("caso-contador").textContent = n ? `${n} caracteres${n > 4000 ? "; es largo y se recortará a 4,000" : ""}` : ""; };
 $("caso-texto").addEventListener("input", updateCounter);
 
+// ---------- Piezas del flujo del caso ----------
+const focusMap = { guia: "guia", tratamiento: "caso_tx", diagnostico: "caso_dx" };
+const toQueries = searches => searches.flatMap(b => buildQueries(b.consulta, { years: settings.YEARS_EVIDENCE, guideYears: 8, focus: focusMap[b.proposito] || "guia", retmax: 3,
+  terms: Array.isArray(b.terminos) ? b.terminos.slice(0, 4) : [] }).map(q => ({ ...q, label: `${q.label}: ${b.consulta}` })));
+const mergeEvidence = (a, b) => {
+  const seen = new Set(a.articles.map(x => x.pmid));
+  const add = b.articles.filter(x => !seen.has(x.pmid));
+  return { articles: [...a.articles, ...add].sort((x, y) => x.rank - y.rank || (+y.year || 0) - (+x.year || 0)),
+    retracted: [...a.retracted, ...b.retracted], offTopic: [...a.offTopic, ...b.offTopic], log: [...a.log, ...b.log], added: add.length };
+};
+
+// Segunda ronda: otro modelo revisa qué preguntas decisivas quedaron sin evidencia
+async function secondRound(structured, ev, onWait) {
+  try {
+    const r = await client.chat({ task: "verify", system: P.GAP_SEARCH, json: true, maxTokens: 700,
+      user: structured.slice(0, 2500) + "\n\nTÍTULOS RECUPERADOS:\n" + ev.articles.slice(0, 15).map(a => `- ${a.title} (${a.levelLabel}, ${a.year})`).join("\n") }, onWait);
+    const b = (parseJSONLoose(r.content).busquedas || []).filter(x => x && x.consulta).slice(0, 2);
+    if (!b.length) return { ev, preguntas: [] };
+    const ev2 = await sources.searchPubmed(toQueries(b));
+    return { ev: mergeEvidence(ev, ev2), preguntas: b.map(x => x.pregunta).filter(Boolean) };
+  } catch (e) { onAuthError(e); return { ev, preguntas: [], error: e.message }; }
+}
+
+// Fichas oficiales de la FDA para cada fármaco del caso (★★★)
+async function officialLabels(farmacos) {
+  const list = (farmacos || []).filter(f => f && f.generico_en).slice(0, 8);
+  const labels = new Map();
+  await Promise.all(list.map(async f => { const L = await sources.fetchLabel(f.generico_en); if (L) labels.set(f.generico_en, L); }));
+  const inter = list.length >= 2 ? labelInteractions(list, labels) : [];
+  const dosing = list.map(f => { const L = labels.get(f.generico_en); return L ? `${f.nombre || f.generico_en} (${f.dosis || "dosis no indicada"}): ficha FDA — ${L.dosage.slice(0, 450)}${L.boxed ? " | RECUADRO DE ADVERTENCIA: " + L.boxed.slice(0, 250) : ""}` : ""; }).filter(Boolean);
+  const text = [inter.length ? "INTERACCIONES DE FICHA (FDA, ★★★):\n" + inter.map(x => `- ${x.de} + ${x.con}: «${x.texto.slice(0, 260)}»`).join("\n") : "",
+    dosing.length ? "DOSIS SEGÚN FICHA (FDA, EE. UU.):\n- " + dosing.join("\n- ") : ""].filter(Boolean).join("\n\n");
+  return { list, labels, inter, text, missing: list.filter(f => !labels.has(f.generico_en)).map(f => f.nombre || f.generico_en) };
+}
+
+// Voces independientes de la junta, escritas por otro modelo sin ver el análisis principal
+async function independentVoices(structured, articles, onWait) {
+  try {
+    const r = await client.chat({ task: "verify", system: P.VOICES, json: true, maxTokens: 900,
+      user: structured.slice(0, 3000) + "\n\n" + P.evidenceBlock(articles) }, onWait);
+    const j = parseJSONLoose(r.content);
+    return { ok: true, model: r.model, voices: [["Contrario", j.contrario], ["Outsider", j.outsider], ["Genetista", j.genetista]].filter(v => v[1] && v[1].posicion) };
+  } catch (e) { onAuthError(e); return { ok: false, voices: [] }; }
+}
+const voicesText = iv => iv.ok && iv.voices.length ? "VOCES INDEPENDIENTES (otro modelo):\n" + iv.voices.map(([n, v]) => `- ${n}: ${v.posicion} Riesgo: ${v.riesgo || "—"}`).join("\n") : "";
+function voicesHTML(iv, articles) {
+  if (!iv.ok || !iv.voices.length) return "";
+  const pm = new Set(articles.map(a => a.pmid));
+  const row = ([n, v]) => { const g = citationGate(`${v.posicion} ${v.riesgo ? "Riesgo: " + v.riesgo : ""}`, pm); return `<div class="item"><p class="tipo">${esc(n)}</p>${renderMarkdown(g.md)}</div>`; };
+  return `<section class="memo voices"><h2>Voces independientes de la junta</h2><p class="meta">Escritas por ${esc(iv.model)} sin ver el análisis principal; el análisis responde a cada una.</p>${iv.voices.map(row).join("")}</section>`;
+}
+
+function gradeHTML(articles) {
+  const rows = articles.map(a => ({ a, g: gradeAssess(a) })).filter(x => x.g.start);
+  if (!rows.length) return "";
+  return `<h2>GRADE preliminar de la evidencia usada</h2><div class="table-wrap"><table><thead><tr><th>Artículo</th><th>Diseño</th><th>Punto de partida</th><th>Señales para bajar</th><th>Certeza sugerida</th></tr></thead><tbody>${
+    rows.map(({ a, g }) => `<tr><td><a class="cite" href="${a.url}" target="_blank" rel="noopener">PMID ${a.pmid}</a></td><td>${esc(a.levelLabel)}</td><td>${GRADE_SYM[g.start]}</td><td>${esc(g.flags.join("; ") || "ninguna detectada")}</td><td>${GRADE_SYM[g.final]}</td></tr>`).join("")}</tbody></table></div>
+    <p class="hint">Calculado por la página a partir del diseño y de señales en el resumen (tamaño de muestra, seguimiento, cegamiento, heterogeneidad). Es una ayuda para la revisión, no un veredicto: el riesgo de sesgo real requiere leer el artículo.</p>`;
+}
+
+function labelsHTML(lab) {
+  if (!lab.list.length) return "";
+  let h = `<h2>Fichas técnicas oficiales (FDA)</h2>`;
+  if (lab.inter.length) h += `<div class="table-wrap"><table><thead><tr><th>Ficha de</th><th>Menciona a</th><th>Lo que dice la ficha</th></tr></thead><tbody>${
+    lab.inter.map(x => `<tr><td>${esc(x.de)}</td><td>${esc(x.con)}</td><td>«${esc(x.texto)}» <a href="${x.url}" target="_blank" rel="noopener">DailyMed</a></td></tr>`).join("")}</tbody></table></div>`;
+  else h += `<p>Las fichas consultadas no mencionan interacciones entre los fármacos del caso.</p>`;
+  h += `<p class="hint">Fichas consultadas: ${esc([...lab.labels.keys()].join(", ") || "ninguna")}${lab.missing.length ? `. Sin ficha encontrada: ${esc(lab.missing.join(", "))}` : ""}. Son etiquetas de EE. UU. (evidencia ★★★); la IPP de COFEPRIS puede diferir.</p>`;
+  return h;
+}
+
+// Retroalimentación (mejora continua): se guarda solo en este navegador y se exporta desde Ajustes
+const FB_KEY = "asistente-clinico-retro";
+const fbLoad = () => { try { return JSON.parse(localStorage.getItem(FB_KEY) || "[]"); } catch { return []; } };
+function feedbackHTML(id) {
+  return `<section class="feedback" data-fb="${id}"><h2>¿Le sirvió este análisis?</h2>
+    <div class="actions-row"><button type="button" class="btn btn-small" data-fb-v="util">Útil</button><button type="button" class="btn btn-small" data-fb-v="error">Tenía un error</button></div>
+    <label for="fb-${id}">Qué estuvo mal o qué faltó (opcional)</label><textarea id="fb-${id}" rows="3"></textarea>
+    <p class="hint fb-msg" aria-live="polite"></p></section>`;
+}
+const fbContext = {};
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-fb-v]"); if (!b) return;
+  const box = b.closest("[data-fb]"); const id = box.dataset.fb; const ctx = fbContext[id] || {};
+  const entry = { fecha: new Date().toISOString(), version: APP_VERSION, veredicto: b.dataset.fbV, nota: box.querySelector("textarea").value.trim(), ...ctx };
+  try { const all = fbLoad(); all.push(entry); localStorage.setItem(FB_KEY, JSON.stringify(all.slice(-300))); box.querySelector(".fb-msg").textContent = "Gracias, quedó guardado. Se exporta desde Ajustes."; }
+  catch { box.querySelector(".fb-msg").textContent = "Este navegador no permite guardarlo."; }
+  updateFbCount();
+});
+function updateFbCount() { const n = fbLoad().length; const el = $("fb-count"); if (el) el.textContent = n ? `${n} registros guardados en este navegador.` : "Aún no hay registros."; }
+
+// Llevar a Claude: arma el material reunido para pegarlo en Claude (skill clinical-assistant)
+function claudePrompt(c) {
+  return [`/clinical-assistant analiza este caso con el flujo completo. Ya reuní material con una herramienta gratuita: úsalo como punto de partida, verifícalo y amplía la búsqueda donde falte. No confíes en el borrador sin revisarlo.`,
+    `## Caso (des-identificado)\n${c.caseText}`, c.calcs ? `## Cálculos verificados\n${c.calcs}` : "", c.memoText ? `## Memo de imagen\n${c.memoText}` : "",
+    c.labelsText ? `## Fichas técnicas\n${c.labelsText}` : "",
+    `## Evidencia recuperada\n${c.articles.map(a => `- PMID ${a.pmid} (${a.year}, ${a.levelLabel}): ${a.title}`).join("\n")}`,
+    `## Borrador de la herramienta gratuita (puede contener errores)\n${c.analysis.slice(0, 6000)}`,
+    c.pending?.length ? `## Puntos que la revisión automática no pudo corregir\n${c.pending.map(p => `- ${p.tipo}: ${p.cita}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+}
+function claudeHTML(id) {
+  return `<div class="actions"><button type="button" class="btn btn-small" data-claude="${id}">Llevar a Claude (casos complejos)</button></div><p class="hint" id="claude-msg-${id}" aria-live="polite"></p>`;
+}
+const claudeCtx = {};
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-claude]"); if (!b) return;
+  const id = b.dataset.claude; const text = claudePrompt(claudeCtx[id]);
+  try { await navigator.clipboard.writeText(text); $("claude-msg-" + id).textContent = "Copiado. Se abrirá Claude: pegue con Ctrl+V y envíe."; window.open("https://claude.ai/new", "_blank", "noopener"); }
+  catch { $("claude-msg-" + id).textContent = "No se pudo copiar automáticamente."; }
+});
+
 $("caso-btn").onclick = async () => {
   const raw = $("caso-texto").value.trim(); const out = $("caso-resultado");
   const say = (html, cls = "warn") => { out.hidden = false; out.innerHTML = `<div class="notice ${cls}">${html}</div>`; };
@@ -301,10 +411,11 @@ $("caso-btn").onclick = async () => {
   if (!$("caso-privacidad").checked) return say("Marque la casilla de privacidad para continuar.");
   if (!settings.ACCESS_CODE) { $("activar").hidden = false; $("activar-codigo").focus(); return say("Primero active la inteligencia artificial en el recuadro de arriba. Mientras tanto puede usar Buscar evidencia y Calculadoras."); }
 
-  const btn = $("caso-btn"); busy(btn, true, "Analizando…");
+  const btn = $("caso-btn"); busy(btn, true, "Analizando…"); $("deep-btn").disabled = true;
   out.hidden = true; $("caso-seguimiento").hidden = true;
   const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Leyendo las imágenes con dos modelos", "Estructurando el caso", "Buscando evidencia en PubMed",
-    "Buscando ensayos clínicos", "Calculando la prueba clave", "Junta clínica y plan", "Revisión con un segundo modelo", "Verificando citas"]);
+    "Segunda ronda de búsqueda", "Buscando ensayos clínicos", "Consultando fichas técnicas oficiales", "Calculando la prueba clave", "Voces independientes de la junta",
+    "Junta clínica y plan", "Revisión con un segundo modelo", "Verificando citas y cifras"]);
   const wait = i => secs => s.note(i, waitText(secs));
 
   try {
@@ -313,7 +424,6 @@ $("caso-btn").onclick = async () => {
     const calcs = calcsBlock(di.text);
     s.done(0, di.removed.length ? "se quitaron " + di.removed.join(", ") : "sin identificadores detectados");
 
-    // Imágenes
     const memos = [];
     if (images.length) {
       s.start(1);
@@ -332,9 +442,8 @@ $("caso-btn").onclick = async () => {
     } else s.skip(1, "sin imágenes");
     const memo = memoText(memos);
 
-    // Estructura
     s.start(2);
-    const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 2200,
+    const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 2400,
       user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") + (memo ? "\n\n" + memo : "") }, wait(2));
     let st;
     try { st = parseJSONLoose(r1.content); }
@@ -351,98 +460,246 @@ $("caso-btn").onclick = async () => {
       out.hidden = true;
     }
 
-    // Evidencia
+    const structured0 = [
+      "CASO ESTRUCTURADO:", st.resumen || "", st.marco_previo ? "Marco con el que llega: " + st.marco_previo : "",
+      "Diferencial preliminar: " + (st.diferencial || []).map(d => `${d.entidad} (prueba: ${d.prueba || "?"})`).join("; "),
+      "Residuo (no explicado): " + (st.residuo || []).join("; "),
+      "Bisagras: " + (st.bisagras || []).map(b => `${b.dato} [${b.estado}]: ${b.por_que}`).join("; "),
+    ].filter(Boolean).join("\n");
+
     s.start(3);
     let searches = (st.busquedas || []).filter(b => b && b.consulta).slice(0, 4);
     if (!searches.length) searches = [{ proposito: "guia", consulta: translateQuery(di.text.slice(0, 200)).query }];
     if (!searches.some(b => b.proposito === "guia")) searches[0] = { ...searches[0], proposito: "guia" };
-    const focusMap = { guia: "guia", tratamiento: "caso_tx", diagnostico: "caso_dx" };
-    const queries = searches.flatMap(b => buildQueries(b.consulta, { years: settings.YEARS_EVIDENCE, guideYears: 8, focus: focusMap[b.proposito] || "guia", retmax: 3,
-      terms: Array.isArray(b.terminos) ? b.terminos.slice(0, 4) : [] }).map(q => ({ ...q, label: `${q.label}: ${b.consulta}` })));
-    const ev = await sources.searchPubmed(queries, msg => s.note(3, msg));
+    let ev = await sources.searchPubmed(toQueries(searches), msg => s.note(3, msg));
     s.done(3, `${plural(ev.articles.length, "artículo pertinente", "artículos pertinentes")}${ev.offTopic.length ? `, ${ev.offTopic.length} fuera de tema descartados` : ""}${ev.retracted.length ? `, ${ev.retracted.length} retractados excluidos` : ""}`);
 
     s.start(4);
-    let trials = [];
-    try { trials = await sources.searchTrials(st.ensayos, { countryFirst: settings.COUNTRY, max: 6 }); s.done(4, `${trials.length} reclutando`); }
-    catch (e) { s.fail(4, "no disponible"); }
+    const sr = await secondRound(structured0, ev, wait(4));
+    ev = sr.ev;
+    if (sr.preguntas.length) s.done(4, `${sr.preguntas.join("; ")}: ${plural(ev.added || 0, "artículo nuevo", "artículos nuevos")}`);
+    else s.skip(4, sr.error ? "no disponible" : "la primera ronda cubrió lo decisivo");
 
-    // Prueba clave (§3.5): sensibilidad y especificidad SOLO de la evidencia; el cálculo lo hace la página
     s.start(5);
-    const forAI = ev.articles.slice(0, Math.min(8, settings.MAX_EVIDENCE_FOR_AI));
-    const kt = await keyTest(st.prueba_clave, ev.articles, wait(5));
-    if (kt.ok) { s.done(5, `${kt.prueba}: si positiva ${kt.res.postPos}%, si negativa ${kt.res.postNeg}%`); if (!forAI.includes(kt.article)) forAI.push(kt.article); }
-    else s.skip(5, kt.why);
-    const calcsAll = [calcs, kt.ok ? kt.text : ""].filter(Boolean).join("\n");
+    let trials = [];
+    try { trials = await sources.searchTrials(st.ensayos, { countryFirst: settings.COUNTRY, max: 6 }); s.done(5, `${trials.length} reclutando`); }
+    catch { s.fail(5, "no disponible"); }
 
-    // Junta + plan
     s.start(6);
-    const structured = [
-      "CASO ESTRUCTURADO:", st.resumen || "",
-      st.marco_previo ? "Marco con el que llega: " + st.marco_previo : "",
-      "Diferencial preliminar: " + (st.diferencial || []).map(d => `${d.entidad} (prueba: ${d.prueba || "?"})`).join("; "),
-      "Residuo (no explicado): " + (st.residuo || []).join("; "),
-      "Bisagras: " + (st.bisagras || []).map(b => `${b.dato} [${b.estado}]: ${b.por_que}`).join("; "),
-      "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500), calcsAll, memo,
-    ].filter(Boolean).join("\n");
-    const r2 = await client.complete({ system: P.CORE + "\n\n" + P.CASE_BOARD, maxTokens: 2600,
-      user: structured + "\n\n" + P.evidenceBlock(forAI) + "\n\n" + P.trialsBlock(trials.slice(0, 5)) }, "## 9", wait(6), n => s.note(6, `la respuesta se cortó, completando (${n})`));
-    s.done(6, r2.model);
+    const lab = await officialLabels(st.farmacos);
+    if (lab.list.length) s.done(6, `${lab.labels.size} de ${lab.list.length} fichas, ${plural(lab.inter.length, "interacción documentada", "interacciones documentadas")}`);
+    else s.skip(6, "sin fármacos en el caso");
 
-    // Revisión
     s.start(7);
-    const ctx = { caseText: di.text, calcs: calcsAll, memoText: memo, articles: forAI };
-    const rv = await reviewAnalysis(r2.content, ctx, wait(7));
-    s.done(7, rv.verifier ? `${plural(rv.applied.length, "corrección", "correcciones")}, ${rv.pending.length} por verificar` : "segundo modelo no disponible");
+    const forAI = ev.articles.slice(0, Math.min(8, settings.MAX_EVIDENCE_FOR_AI));
+    const kt = await keyTest(st.prueba_clave, ev.articles, wait(7));
+    if (kt.ok) { s.done(7, `${kt.prueba}: si positiva ${kt.res.postPos}%, si negativa ${kt.res.postNeg}%`); if (!forAI.includes(kt.article)) forAI.push(kt.article); }
+    else s.skip(7, kt.why);
+    const calcsAll = [calcs, kt.ok ? kt.text : ""].filter(Boolean).join("\n");
+    const structured = [structured0, "", "TEXTO ORIGINAL (des-identificado, recortado):", di.text.slice(0, 1500), calcsAll, memo].filter(Boolean).join("\n");
 
-    // Citas y presentación
     s.start(8);
+    const iv = await independentVoices(structured, forAI, wait(8));
+    if (iv.ok) s.done(8, iv.model); else s.skip(8, "no disponible");
+
+    s.start(9);
+    const labShort = lab.inter.length ? "INTERACCIONES DE FICHA (FDA):\n" + lab.inter.map(x => `- ${x.de} + ${x.con}: «${x.texto.slice(0, 160)}»`).join("\n") : "";
+    const r2 = await client.complete({ system: P.CORE + "\n\n" + P.CASE_BOARD, maxTokens: 2600,
+      user: [structured, voicesText(iv), labShort, P.evidenceBlock(forAI), P.trialsBlock(trials.slice(0, 5))].filter(Boolean).join("\n\n") },
+      "## 9", wait(9), n => s.note(9, `la respuesta se cortó, completando (${n})`));
+    s.done(9, r2.model);
+
+    s.start(10);
+    const ctx = { caseText: di.text, calcs: [calcsAll, lab.text].filter(Boolean).join("\n\n"), memoText: memo, articles: forAI };
+    const rv = await reviewAnalysis(r2.content, ctx, wait(10));
+    s.done(10, rv.verifier ? `${plural(rv.applied.length, "corrección", "correcciones")}, ${rv.pending.length} por verificar` : "segundo modelo no disponible");
+
+    s.start(11);
     const an = analysisHTML(rv.text, forAI, trials);
-    s.done(8, `${an.gate.used.length} verificadas${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}`);
+    s.done(11, `${an.gate.used.length} citas verificadas${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}`);
 
     const count = k => forAI.filter(a => a.level === k).length;
     const ficha = `<dl class="ficha">
-      <dt>Evidencia usada</dt><dd>${plural(forAI.length, "artículo", "artículos")}: ${plural(count("guia"), "guía", "guías")}, ${plural(count("ma"), "metaanálisis o revisión sistemática", "metaanálisis o revisiones sistemáticas")}, ${plural(count("eca"), "ensayo aleatorizado", "ensayos aleatorizados")}</dd>
+      <dt>Evidencia usada</dt><dd>${plural(forAI.length, "artículo", "artículos")}: ${plural(count("guia"), "guía", "guías")}, ${plural(count("ma"), "metaanálisis o revisión sistemática", "metaanálisis o revisiones sistemáticas")}, ${plural(count("eca"), "ensayo aleatorizado", "ensayos aleatorizados")}${sr.preguntas.length ? "; incluye segunda ronda" : ""}</dd>
       <dt>Ensayos reclutando</dt><dd>${trials.length}${trials.some(t => t.local) ? `, ${trials.filter(t => t.local).length} con sede en ${esc(countryName())}` : ""}</dd>
       <dt>Imágenes</dt><dd>${memos.length ? memos.map(m => (m.both ? "doble lectura" : "una lectura") + " de " + esc(m.modalidad || m.name)).join("; ") : "ninguna"}</dd>
       <dt>Datos pendientes que cambian la conducta</dt><dd>${pendientes.length ? pendientes.map(b => esc(b.dato)).join("; ") : "ninguno"}</dd>
       <dt>Hallazgos sin explicar</dt><dd>${(st.residuo || []).length ? st.residuo.map(esc).join("; ") : "ninguno"}</dd>
       <dt>Prueba clave</dt><dd>${kt.ok ? `${esc(kt.prueba)} para ${esc(kt.entidad)}: de ${kt.pre}% a ${kt.res.postPos}% si positiva y ${kt.res.postNeg}% si negativa` : esc(kt.why)}</dd>
-      <dt>Polifarmacia</dt><dd>${(st.polifarmacia || []).length ? plural(st.polifarmacia.length, "interacción a revisar", "interacciones a revisar") + ", abajo" : "no aplica o sin interacciones relevantes"}</dd>
+      <dt>Fármacos e interacciones</dt><dd>${lab.list.length ? `${lab.labels.size} fichas oficiales consultadas, ${plural(lab.inter.length, "interacción documentada", "interacciones documentadas")}${(st.polifarmacia || []).length ? `; ${st.polifarmacia.length} más sugeridas por el modelo` : ""}` : "sin fármacos"}</dd>
       <dt>Exposiciones</dt><dd>${esc(st.exposiciones || "no reportado")}</dd>
       <dt>Estado funcional</dt><dd>${esc(st.funcional || "no reportado")}</dd>
       <dt>Metas de atención</dt><dd>${esc(st.metas_atencion || "no reportado")}</dd>
       <dt>Criterio paliativo</dt><dd>${st.paliativo?.activado ? "activado: " + esc(st.paliativo.motivo || "") + ". Conviene plantear en paralelo el plan de confort." : "no activado" + (st.paliativo?.motivo ? ": " + esc(st.paliativo.motivo) : "")}</dd>
       <dt>Revisión automática</dt><dd>${rv.verifier ? `${plural(rv.applied.length, "corrección aplicada", "correcciones aplicadas")}, ${plural(rv.pending.length, "punto por verificar", "puntos por verificar")}` : "solo comprobaciones de la página"}</dd>
       <dt>Citas</dt><dd>${an.gate.used.length} verificadas contra PubMed${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}</dd>
-      <dt>Modelos</dt><dd>${esc(r2.model)}${rv.verifier ? " redactó; " + esc(rv.verifier.model) + " revisó" : ""}</dd></dl>`;
+      <dt>Modelos</dt><dd>${esc(r2.model)} redactó${iv.ok ? "; " + esc(iv.model) + " dio las voces independientes" : ""}${rv.verifier ? "; " + esc(rv.verifier.model) + " revisó" : ""}</dd></dl>`;
     const ktHTML = kt.ok ? `<h2>Prueba clave, calculada por la página</h2>
       <p>${esc(kt.prueba)} para ${esc(kt.entidad)}. Probabilidad pre-prueba ${kt.pre}% (${esc(kt.base || "estimación del caso")}). Sensibilidad ${kt.sens}% y especificidad ${kt.esp}% según PMID <a class="cite" href="https://pubmed.ncbi.nlm.nih.gov/${kt.article.pmid}/" target="_blank" rel="noopener">${kt.article.pmid}</a>${kt.poblacion ? ", medidas en " + esc(kt.poblacion) : ""}.</p>
       <p>Si sale positiva: <strong>${kt.res.postPos}%</strong>. Si sale negativa: <strong>${kt.res.postNeg}%</strong>. Razones de verosimilitud: LR+ ${kt.res.lrPos === Infinity ? "∞" : kt.res.lrPos}, LR− ${kt.res.lrNeg}.</p>
-      <p class="hint">La probabilidad pre-prueba es una estimación de la IA; cámbiela en Calculadoras → Bayes si su juicio clínico es otro. Si ningún resultado cruza su umbral para actuar, la prueba no cambia la conducta.</p>` : "";
-    const ixHTML = (st.polifarmacia || []).length ? `<h2>Interacciones a revisar (5 o más fármacos)</h2><div class="table-wrap"><table><thead><tr><th>Par</th><th>Dirección</th><th>Efecto</th><th>Gravedad</th><th>Manejo</th></tr></thead><tbody>${
+      <p class="hint">La probabilidad pre-prueba es una estimación de la IA; cámbiela en Calculadoras, Bayes, si su juicio clínico es otro. Si ningún resultado cruza su umbral para actuar, la prueba no cambia la conducta.</p>` : "";
+    const ixModel = (st.polifarmacia || []).length ? `<h3>Otras interacciones sugeridas por el modelo (verificar)</h3><div class="table-wrap"><table><thead><tr><th>Par</th><th>Dirección</th><th>Efecto</th><th>Gravedad</th><th>Manejo</th></tr></thead><tbody>${
       st.polifarmacia.map(x => `<tr><td>${esc(x.par)}</td><td>${esc(x.direccion)}</td><td>${esc(x.efecto)}</td><td>${esc(x.gravedad)}</td><td>${esc(x.manejo)}</td></tr>`).join("")}</tbody></table></div>
-      <p class="hint">Basado en el conocimiento del modelo, no en la ficha técnica: verifique cada par en la información para prescribir o en una base de interacciones.</p>` : "";
+      <p class="hint">Conocimiento del modelo (★☆☆), no de la ficha: confírmelo antes de actuar.</p>` : "";
     const calcHTML = calcs ? `<h2>Cálculos hechos por la página, no por la IA</h2><ul>${calcs.split("\n- ").slice(1).map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : "";
     st.preguntas = st.preguntas || [];
     const ask = (field, q) => { if (/no reportad/i.test(st[field] || "no reportado") && !st.preguntas.some(x => new RegExp(q.split(" ")[1], "i").test(x))) st.preguntas.push(q); };
     ask("exposiciones", "¿Qué trabajos ha tenido, incluidos los de hace décadas, y a qué estuvo expuesto (solventes, polvos, metales, pesticidas)?");
     ask("funcional", "¿Cómo es su estado funcional hoy y cómo era hace 3 y 6 meses?");
     ask("metas_atencion", "¿Qué metas de atención se han conversado con el paciente o la familia, y quién decide si él no puede?");
-    const preguntas = (st.preguntas || []).length ? `<h2>Preguntas para completar el caso</h2><ul>${st.preguntas.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : "";
+    const preguntas = st.preguntas.length ? `<h2>Preguntas para completar el caso</h2><ul>${st.preguntas.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : "";
 
-    lastCase = { structured, kt, analysis: rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, ""), forAI, trials, ctx };
+    const cleanAnalysis = rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, "");
+    lastCase = { structured, kt, analysis: cleanAnalysis, forAI, trials, ctx };
+    fbContext.caso = { modo: "caso", modelos: [r2.model, iv.model, rv.verifier?.model].filter(Boolean), caso: di.text.slice(0, 300), correcciones: rv.applied.length, pendientes: rv.pending.length };
+    claudeCtx.caso = { caseText: di.text, calcs: calcsAll, memoText: memo, labelsText: lab.text, articles: forAI, analysis: cleanAnalysis, pending: rv.pending };
     out.hidden = false;
-    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${an.html}${reviewHTML(rv)}${ktHTML}${ixHTML}${calcHTML}${preguntas}
+    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
       <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</strong></summary>
-      ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
-      ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}`;
+      ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Descartados por no mencionar los términos clave: ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
+      ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
     $("caso-seguimiento").hidden = false; $("seg-resultado").hidden = true; $("seg-texto").value = "";
     out.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
     onAuthError(e);
     out.hidden = false; out.innerHTML = `<div class="notice alert">No se pudo completar el análisis: ${esc(e.message)}</div>`;
-  } finally { busy(btn, false); }
+  } finally { busy(btn, false); $("deep-btn").disabled = false; }
+};
+
+// =====================================================================
+// CASO DE DIAGNÓSTICO DIFÍCIL (P2c del skill): fenotipo primero, anti-anclaje, ciclos acotados
+// =====================================================================
+const HUM = 'NOT (animals[mh] NOT humans[mh]) NOT "retracted publication"[pt]';
+const qq = s => `"${String(s).replace(/["()]/g, "").trim()}"`;
+function comboQueries(findings, max = 3) {
+  const f = findings.filter(x => x && x.en).map(x => x.en);
+  const out = [];
+  for (let i = 0; i < f.length && out.length < max; i++)
+    for (let j = i + 1; j < f.length && out.length < max; j++)
+      for (let k = j + 1; k < f.length && out.length < max; k++)
+        out.push({ label: `Combinación: ${f[i]} + ${f[j]} + ${f[k]}`, term: `${qq(f[i])} AND ${qq(f[j])} AND ${qq(f[k])} ${HUM}`, retmax: 5, terms: [] });
+  if (!out.length && f.length >= 2) out.push({ label: `Combinación: ${f[0]} + ${f[1]}`, term: `${qq(f[0])} AND ${qq(f[1])} ${HUM}`, retmax: 6, terms: [] });
+  return out;
+}
+const normName = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+$("deep-btn").onclick = async () => {
+  const raw = $("caso-texto").value.trim(); const out = $("caso-resultado");
+  const say = (html, cls = "warn") => { out.hidden = false; out.innerHTML = `<div class="notice ${cls}">${html}</div>`; };
+  if (raw.length < 40) return say("Describa el caso con más detalle: hallazgos, cronología, estudios hechos y sus resultados.");
+  if (!$("caso-privacidad").checked) return say("Marque la casilla de privacidad para continuar.");
+  if (!settings.ACCESS_CODE) { $("activar").hidden = false; return say("Primero active la inteligencia artificial en el recuadro de arriba."); }
+
+  const btn = $("deep-btn"); busy(btn, true, "Investigando…"); $("caso-btn").disabled = true;
+  out.hidden = true; $("caso-seguimiento").hidden = true;
+  const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Vector de fenotipo sin etiquetas previas", "Traduciendo hallazgos a HPO", "Coincidencia de fenotipos (Monarch)",
+    "Ciclo 1: búsqueda por combinaciones y candidatos", "Ciclo 2", "Ciclo 3", "Auditoría de etiquetas previas", "Revisión con un segundo modelo", "Verificando citas y cifras"]);
+  const wait = i => secs => s.note(i, waitText(secs));
+  try {
+    s.start(0);
+    const di = deidentify(raw.slice(0, 4000)); const calcs = calcsBlock(di.text);
+    s.done(0, di.removed.length ? "se quitaron " + di.removed.join(", ") : "sin identificadores detectados");
+
+    s.start(1);
+    const rp = await client.chat({ system: P.CORE + "\n\n" + P.DEEP_PHENOTYPE, json: true, maxTokens: 1800, user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") }, wait(1));
+    const ph = parseJSONLoose(rp.content);
+    const core = (ph.core || []).filter(x => x && x.es).slice(0, 10);
+    if (core.length < 2) throw new Error("No se identificaron suficientes hallazgos objetivos. Agregue hallazgos con sus valores.");
+    const labels = ph.etiquetas_previas || [];
+    s.done(1, `${plural(core.length, "hallazgo central", "hallazgos centrales")}, ${plural((ph.negativos || []).length, "negativo", "negativos")}; ${plural(labels.length, "etiqueta previa apartada", "etiquetas previas apartadas")} hasta el final`);
+
+    s.start(2);
+    const hpo = (await Promise.all(core.slice(0, 8).map(c => c.en ? sources.toHPO(c.en) : null))).filter(Boolean).filter((h, i, arr) => arr.findIndex(x => x.id === h.id) === i);
+    hpo.length ? s.done(2, `${hpo.length} términos`) : s.skip(2, "no disponible");
+
+    s.start(3);
+    const mon = await sources.monarchCandidates(hpo.map(h => h.id), 10);
+    mon.ok ? s.done(3, `${plural(mon.items.length, "enfermedad", "enfermedades")} con fenotipo parecido`) : s.skip(3, "Monarch no respondió; se sigue sin él");
+
+    const phenoText = [
+      "FENOTIPO (sin diagnósticos previos):",
+      "Core: " + core.map(c => c.es + (c.raro ? " [específico]" : "")).join("; "),
+      "Soft: " + (ph.soft || []).map(c => c.es).join("; "),
+      "Negativos (buscados y ausentes): " + (ph.negativos || []).map(c => c.es).join("; "),
+      "Secuencia temporal: " + (ph.temporal || "no indicada"), "Episódico: " + (ph.episodico ? "sí" : "no"),
+      "Exposiciones: " + (ph.exposiciones || "no reportado"), calcs,
+    ].filter(Boolean).join("\n");
+    const monText = mon.ok ? "CANDIDATOS DE MONARCH (coincidencia de fenotipos, ordenados):\n" + mon.items.map(m => `- ${m.name} (${m.id}, similitud ${m.score})`).join("\n") : "CANDIDATOS DE MONARCH: no disponible";
+
+    // Ciclos
+    const rarest = [...core.filter(c => c.raro), ...core.filter(c => !c.raro)];
+    let ev = { articles: [], retracted: [], offTopic: [], log: [] };
+    const cands = new Map(); let residuo = core.map(c => c.es); let dual = ""; let cycles = 0; let stop = "presupuesto: 3 ciclos";
+    let nextQueries = comboQueries(rarest);
+    if (mon.ok) nextQueries.push(...mon.items.slice(0, 2).map(m => ({ label: `Candidato Monarch: ${m.name}`, term: `${qq(m.name)} AND ${qq(rarest[0].en || rarest[0].es)} ${HUM}`, retmax: 4, terms: [] })));
+    for (let c = 0; c < 3; c++) {
+      const idx = 4 + c; s.start(idx); cycles = c + 1;
+      if (nextQueries.length) ev = mergeEvidence(ev, await sources.searchPubmed(nextQueries, msg => s.note(idx, msg)));
+      const forAI = ev.articles.slice(0, 10);
+      const prev = cands.size ? "CICLOS PREVIOS: candidatos " + [...cands.values()].map(x => x.entidad).join("; ") + ". Residuo: " + residuo.join("; ") : "CICLOS PREVIOS: ninguno";
+      const rc = await client.chat({ system: P.CORE + "\n\n" + P.DEEP_CYCLE, json: true, maxTokens: 2200,
+        user: [phenoText, monText, prev, P.evidenceBlock(forAI)].join("\n\n") }, wait(idx));
+      const j = parseJSONLoose(rc.content);
+      let nuevos = 0;
+      for (const k of (j.candidatos || [])) {
+        if (!k || !k.entidad || !k.prueba) continue; // sin prueba discriminante no es candidato
+        const explica = (k.explica || []).filter(e => core.some(c => findLoose(c.es, e) !== -1 || findLoose(e, c.es) !== -1));
+        const key = normName(k.entidad);
+        if (!cands.has(key)) nuevos++;
+        cands.set(key, { ...k, explica, overlap: Math.round(100 * explica.length / core.length), pmids: (k.pmids || []).filter(p => ev.articles.some(a => a.pmid === String(p))) });
+      }
+      residuo = (j.residuo || []).filter(Boolean); dual = j.dos_patologias || dual;
+      s.done(idx, `${plural(nuevos, "candidato nuevo", "candidatos nuevos")}, residuo: ${residuo.length}`);
+      if (c > 0 && nuevos === 0) { stop = "saturación: un ciclo sin candidatos nuevos"; for (let r = c + 1; r < 3; r++) s.skip(4 + r, "no hizo falta"); break; }
+      const withTest = [...cands.values()].filter(x => x.prueba);
+      if (withTest.length && withTest.length <= 3 && !residuo.length) { stop = "resolución: 3 o menos candidatos, cada uno con su prueba"; for (let r = c + 1; r < 3; r++) s.skip(4 + r, "no hizo falta"); break; }
+      if ([...cands.values()].some(x => x.tiempo_sensible && x.tratable && x.overlap >= 60)) { stop = "escalamiento: candidato tratable y urgente"; for (let r = c + 1; r < 3; r++) s.skip(4 + r, "se priorizó el candidato urgente"); break; }
+      nextQueries = (j.nuevas_busquedas || []).slice(0, 2).map(b => ({ label: `Residuo: ${b.consulta}`, term: `(${b.consulta}) ${HUM}`, retmax: 5, terms: b.terminos || [] }));
+    }
+
+    // Orden: primero lo tratable y urgente (regla de la cebra tratable), luego por cuánto explica
+    const table = [...cands.values()].sort((a, b) => ((a.tratable && a.tiempo_sensible) ? 0 : a.tratable ? 1 : 2) - ((b.tratable && b.tiempo_sensible) ? 0 : b.tratable ? 1 : 2) || b.overlap - a.overlap).slice(0, 8);
+    const tableMd = "| Orden | Candidato | Nivel | Explica | No explica | Prueba discriminante | Tratable | Evidencia |\n|---|---|---|---|---|---|---|---|\n" +
+      table.map((k, i) => `| ${i + 1} | ${k.entidad} | ${k.nivel || "?"} | ${k.overlap}% (${k.explica.length} de ${core.length}) | ${(k.no_explica || []).join("; ") || "—"} | ${k.prueba} | ${k.tratable ? (k.tiempo_sensible ? "sí, urgente" : "sí") : "no"} | ${k.pmids.map(p => `[PMID:${p}]`).join(" ") || "sin artículo"} |`).join("\n");
+
+    s.start(7);
+    const ra = await client.complete({ system: P.CORE + "\n\n" + P.DEEP_AUDIT, maxTokens: 1600,
+      user: `ETIQUETAS PREVIAS:\n${labels.map(l => "- " + l).join("\n") || "- ninguna"}\n\n${phenoText}\n\nTABLA DE CANDIDATOS:\n${tableMd}\n\nDOS PATOLOGÍAS: ${dual || "no evaluado"}\nRESIDUO: ${residuo.join("; ") || "ninguno"}` },
+      "## Confianza", wait(7));
+    s.done(7, ra.model);
+
+    const forAI = ev.articles.slice(0, 10);
+    const md = `## Candidatos, primero lo tratable y urgente\n${tableMd}\n\n**Dos patologías en lugar de una:** ${dual || "no evaluado"}\n\n**Residuo (hallazgos que nadie explica):** ${residuo.join("; ") || "ninguno"}\n\n${ra.content}`;
+    s.start(8);
+    const ctx = { caseText: di.text, calcs, memoText: "", articles: forAI };
+    const rv = await reviewAnalysis(md, ctx, wait(8));
+    s.done(8, rv.verifier ? `${plural(rv.applied.length, "corrección", "correcciones")}, ${rv.pending.length} por verificar` : "segundo modelo no disponible");
+
+    s.start(9);
+    const an = analysisHTML(rv.text, forAI, []);
+    s.done(9, `${an.gate.used.length} citas verificadas`);
+
+    const ficha = `<dl class="ficha">
+      <dt>Modo</dt><dd>Diagnóstico difícil: fenotipo primero, sin etiquetas previas hasta la auditoría final</dd>
+      <dt>Ciclos</dt><dd>${cycles} de 3; se detuvo por ${esc(stop)}</dd>
+      <dt>Hallazgos centrales</dt><dd>${core.map(c => esc(c.es) + (c.raro ? " (específico)" : "")).join("; ")}</dd>
+      <dt>Negativos</dt><dd>${(ph.negativos || []).map(c => esc(c.es)).join("; ") || "no reportados"}</dd>
+      <dt>Términos HPO</dt><dd>${hpo.length ? hpo.map(h => `${esc(h.name)} (${esc(h.id)})`).join("; ") : "no disponible"}</dd>
+      <dt>Monarch</dt><dd>${mon.ok ? mon.items.slice(0, 5).map(m => esc(m.name)).join("; ") : "no respondió"}</dd>
+      <dt>Etiquetas previas</dt><dd>${labels.map(esc).join("; ") || "ninguna"} (apartadas hasta la auditoría)</dd>
+      <dt>Revisión automática</dt><dd>${rv.verifier ? `${plural(rv.applied.length, "corrección aplicada", "correcciones aplicadas")}, ${plural(rv.pending.length, "punto por verificar", "puntos por verificar")}` : "solo comprobaciones de la página"}</dd></dl>`;
+    const clean = rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, "");
+    fbContext.caso = { modo: "diagnostico-dificil", modelos: [rp.model, ra.model, rv.verifier?.model].filter(Boolean), caso: di.text.slice(0, 300), correcciones: rv.applied.length, pendientes: rv.pending.length };
+    claudeCtx.caso = { caseText: di.text, calcs, memoText: "", labelsText: "", articles: forAI, analysis: clean, pending: rv.pending };
+    out.hidden = false;
+    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}<p class="notice warn">Son hipótesis para probar, no hallazgos. Algunas estarán equivocadas: para eso es la prueba discriminante de cada una.</p>${ficha}${an.html}${reviewHTML(rv)}${gradeHTML(forAI)}
+      <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")}</strong></summary>${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${logHTML(ev.log, "por combinaciones de hallazgos")}</details></div>
+      ${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
+    out.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (e) {
+    onAuthError(e);
+    out.hidden = false; out.innerHTML = `<div class="notice alert">No se pudo completar la investigación: ${esc(e.message)}</div>`;
+  } finally { busy(btn, false); $("caso-btn").disabled = false; }
 };
 
 // Seguimiento (P8 del skill): solo lo que el dato nuevo toca, con revisión
@@ -606,8 +863,15 @@ $("aj-copiar").onclick = async () => {
   catch { $("aj-enlace").select(); $("aj-copiar").textContent = "Selecciónelo y cópielo"; }
 };
 
+$("fb-export").onclick = () => {
+  const data = JSON.stringify(fbLoad(), null, 2);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+  a.download = `retroalimentacion-asistente-${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(a.href);
+};
+
 // ---------------- Inicio ----------------
 readMagicLink();
 selectTab(location.hash.slice(1) || "caso", false);
 fillSettings();
+updateFbCount();
 refreshStatus();

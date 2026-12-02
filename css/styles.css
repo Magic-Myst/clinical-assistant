@@ -247,3 +247,11 @@ details.calc[open] > summary::after { content: "Cerrar"; }
   .art, .review .item { break-inside: avoid; }
   a { text-decoration: none; }
 }
+
+/* ---------- Voces independientes, retroalimentación ---------- */
+.voices .item { padding: var(--space-sm) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.voices .item:last-child { border-bottom: 0; }
+.voices .tipo, .review .tipo { font-size: var(--text-sm); color: var(--color-muted); font-weight: 500; }
+.feedback { margin-top: var(--space-xl); padding-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule-2); max-width: 40rem; }
+.feedback h2 { font-size: var(--text-title); margin-bottom: var(--space-xs); }
+@media print { .feedback, [data-claude] { display: none !important; } }

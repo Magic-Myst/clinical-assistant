@@ -68,6 +68,7 @@ export function verifiedCalcs(text) {
   }
   if (ok(L.hba1c)) out.push(`HbA1c ${L.hba1c}% ≈ glucosa promedio estimada ${Math.round(28.7 * L.hba1c - 46.7)} mg/dL.`);
   if (ok(L.k) && L.k < 3.3) out.push(`Potasio ${L.k} mEq/L (<3.3): no iniciar insulina hasta reponerlo.`);
+  out.push(...trendLines(text));
   return out;
 }
 
@@ -85,3 +86,53 @@ export function bayes(prePct, sensPct, espPct) {
   const r1 = x => Math.round(x * 1000) / 10;
   return { lrPos: lrp === Infinity ? Infinity : Math.round(lrp * 100) / 100, lrNeg: Math.round(lrn * 100) / 100, postPos: r1(post(lrp)), postNeg: r1(post(lrn)) };
 }
+
+// ---------- Tendencias del propio paciente (el paciente es su mejor control) ----------
+// Lee "HbA1c 11.8% (hace 8 meses 7.4%)" o "Cr 1.4 (previa 0.9, hace 6 meses)".
+const LAB_NAMES = "hba1c|a1c|glucosa|glucemia|creatinina|cr|tfge|tfg|ldl|hdl|trigliceridos|triglicéridos|tg|colesterol|alt|tgp|ast|tgo|fa|ggt|bilirrubina|hemoglobina|hb|plaquetas|albumina|albúmina|sodio|na|potasio|k|tsh|psa|ferritina|peso|imc|pas|pad|acr|albuminuria|ácido úrico|acido urico|pcr";
+const UNIT_MO = { semana: 0.23, semanas: 0.23, mes: 1, meses: 1, año: 12, años: 12, anio: 12, anios: 12 };
+export function extractTrends(text) {
+  const out = [];
+  const re = new RegExp(String.raw`(?:^|[^a-záéíóúñ])(${LAB_NAMES})\s*:?\s*(\d+(?:[.,]\d+)?)\s*(%|mg\/dl|mg\/g|g\/dl|u\/l|kg|mmhg|meq\/l|ml\/min[^\s,;)]*)?\s*\(([^)]{3,60})\)`, "gi");
+  let m;
+  while ((m = re.exec(text))) {
+    const inside = m[4];
+    const prev = inside.match(/(\d+(?:[.,]\d+)?)/g);
+    const when = inside.match(/hace\s+(\d+(?:[.,]\d+)?)\s*(semanas?|mes(?:es)?|años?|anios?)/i);
+    if (!prev || !when || !/hace|previ|anterior|antes/i.test(inside)) continue;
+    const nums = prev.map(x => parseFloat(x.replace(",", ".")));
+    const t = parseFloat(when[1].replace(",", "."));
+    const prevVal = nums.find(v => v !== t);
+    if (prevVal === undefined) continue;
+    const cur = parseFloat(m[2].replace(",", "."));
+    const months = t * (UNIT_MO[when[2].toLowerCase()] || 1);
+    const d = cur - prevVal, pct = prevVal ? d / prevVal * 100 : 0;
+    out.push({ name: m[1], cur, prev: prevVal, unit: m[3] || "", months, delta: d, pct, perMonth: months ? d / months : null });
+  }
+  return out;
+}
+export function trendLines(text) {
+  const r1 = x => Math.round(x * 100) / 100;
+  return extractTrends(text).map(t => `${t.name}: ${t.prev}${t.unit} hace ${r1(t.months)} meses → ${t.cur}${t.unit} ahora: cambio ${t.delta > 0 ? "+" : ""}${r1(t.delta)} (${t.pct > 0 ? "+" : ""}${Math.round(t.pct)}%)${t.perMonth !== null ? `, ≈${t.perMonth > 0 ? "+" : ""}${r1(t.perMonth)} por mes` : ""}. Una tendencia sostenida es señal aunque el valor siga en rango.`);
+}
+
+// ---------- GRADE preliminar por código (ayuda al revisor, no veredicto) ----------
+export function gradeAssess(a) {
+  const start = a.level === "ma" || a.level === "eca" ? 4 : a.level === "obs" || a.level === "ensayo" ? 2 : a.level === "guia" ? null : 1;
+  if (start === null) return { start: null, flags: [], final: null };
+  const t = `${a.title} ${a.abstract}`.toLowerCase(); const flags = [];
+  const n = [...t.matchAll(/\b(?:n\s*=\s*|total of\s+|included\s+|enrolled\s+)(\d{1,3}(?:,\d{3})*|\d+)\s*(?:patients|participants|subjects|adults|individuals)?/g)].map(x => +x[1].replace(/,/g, ""));
+  if (n.length && Math.max(...n) < 100 && a.level !== "ma") flags.push(`muestra pequeña (n=${Math.max(...n)})`);
+  const fu = t.match(/(\d+)\s*(?:-|\s)?(weeks?|months?)\s+(?:of\s+)?(?:follow-up|treatment|intervention)/);
+  if (fu && (/week/.test(fu[2]) ? +fu[1] < 26 : +fu[1] < 6)) flags.push(`seguimiento corto (${fu[1]} ${/week/.test(fu[2]) ? "semanas" : "meses"})`);
+  if (/\bretrospective\b/.test(t)) flags.push("retrospectivo");
+  if (/\bpilot\b|\bfeasibility\b/.test(t)) flags.push("piloto");
+  if (/single[- ]cent(er|re)/.test(t)) flags.push("un solo centro");
+  if (/\bopen[- ]label\b/.test(t) && a.level === "eca") flags.push("abierto (sin cegamiento)");
+  if (/\bheterogeneity\b.*\bi(?:2|²)\s*=?\s*(?:[5-9]\d)/.test(t)) flags.push("heterogeneidad alta (I² ≥50%)");
+  if (/surrogate|biomarker/.test(t) && !/mortality|death|cardiovascular events|hospitali/.test(t)) flags.push("solo desenlaces sustitutos");
+  const down = Math.min(2, flags.length);
+  const final = Math.max(1, start - down);
+  return { start, flags, final };
+}
+export const GRADE_SYM = { 4: "⊕⊕⊕⊕ alta", 3: "⊕⊕⊕○ moderada", 2: "⊕⊕○○ baja", 1: "⊕○○○ muy baja" };

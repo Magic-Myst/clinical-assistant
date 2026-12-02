@@ -24,7 +24,7 @@ export function findLoose(haystack, needle) {
 }
 
 export function codeChecks(analysis, { caseText = "", articles = [] } = {}) {
-  const issues = [];
+  const issues = [...numberGate(analysis, articles)];
   const caseN = norm(caseText);
   const tiers = new Map(articles.map(a => [a.pmid, a.ntier || ""]));
 
@@ -67,4 +67,28 @@ export function applyFixes(text, fixes) {
     applied.push(f);
   }
   return { text: out, applied, notFound };
+}
+
+// Cifras estadísticas atribuidas a un artículo: deben aparecer en su resumen (regla 3.1c del skill).
+// Solo se revisan números con contexto estadístico (%, HR, OR, RR, AUC, NNT, IC, sensibilidad…),
+// para no confundirlos con los valores del paciente.
+const STAT = /(\d+(?:[.,]\d+)?)\s*%|\b(?:HR|OR|RR|AUC|NNT|NNH|IC|CI|sensibilidad|especificidad|reducci[oó]n|riesgo relativo|hazard ratio)\b[^\d\n]{0,15}(\d+(?:[.,]\d+)?)/gi;
+export function numberGate(analysis, articles = []) {
+  const byId = new Map(articles.map(a => [a.pmid, (a.title + " " + a.abstract).replace(/(\d),(\d{3})\b/g, "$1$2")]));
+  const issues = [];
+  for (const raw of analysis.split("\n")) {
+    const ids = [...raw.matchAll(/PMID\s*:?\s*(\d{5,9})/gi)].map(m => m[1]).filter(id => byId.has(id));
+    if (!ids.length) continue;
+    const src = ids.map(id => byId.get(id)).join(" ");
+    const srcNums = (src.match(/\d+(?:[.,]\d+)?/g) || []).map(x => parseFloat(x.replace(",", ".")));
+    for (const m of raw.matchAll(STAT)) {
+      const v = parseFloat((m[1] || m[2]).replace(",", "."));
+      if (!Number.isFinite(v) || v === 0) continue;
+      const found = srcNums.some(x => Math.abs(x - v) < 0.051 || Math.abs(x * 100 - v) < 0.6 || Math.abs(x - v * 100) < 0.6);
+      if (!found) issues.push({ tipo: "cita_desviada", cita: raw.replace(/^[-*\s]+/, "").slice(0, 200),
+        explicacion: `La cifra ${m[1] || m[2]} no aparece en el resumen de PMID ${ids.join(", ")}.` });
+    }
+  }
+  // una sola entrada por línea
+  return issues.filter((x, i, arr) => arr.findIndex(y => y.cita === x.cita) === i);
 }

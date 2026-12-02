@@ -5,11 +5,11 @@ import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
-import { buildQueries, classify, createSources, isRelevant } from "../js/sources.js";
+import { buildQueries, classify, createSources, isRelevant, labelInteractions } from "../js/sources.js";
 import worker, { parseWait } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
-import { verifiedCalcs, extractLabs, bayes } from "../js/labs.js";
-import { codeChecks, applyFixes, findLoose } from "../js/verify.js";
+import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess } from "../js/labs.js";
+import { codeChecks, applyFixes, findLoose, numberGate } from "../js/verify.js";
 
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log("  ✔", name); } catch (e) { fail++; console.log("  ✘", name, "\n     ", e.message); } }
@@ -180,6 +180,51 @@ await t("Acepta imágenes válidas y rechaza más de 2 o formatos raros", async 
   assert.equal((await worker.fetch(req("/api/chat", { method: "POST", body: svg }), env)).status, 400);
 });
 await t("parseWait entiende formatos de Groq", () => { assert.equal(parseWait("2m30s"), 150); assert.equal(parseWait("7.66s"), 7.66); });
+
+
+console.log("Versión 1.4");
+await t("Cifra atribuida a un PMID que no está en su resumen se marca", () => {
+  const arts = [{ pmid: "38785209", title: "t", abstract: "Risk reduced by 24% (HR 0.76; 95% CI 0.66-0.88)." }];
+  assert.equal(numberGate("- Reduce 24% el riesgo [PMID:38785209] (HR 0.76).", arts).length, 0);
+  assert.equal(numberGate("- Sensibilidad ↑≈10% con radiómica [PMID:38785209].", arts)[0].tipo, "cita_desviada");
+  assert.equal(numberGate("- Glucosa 342 mg/dL del paciente [PMID:38785209].", arts).length, 0);
+});
+await t("Tendencias: HbA1c, creatinina y peso con su ritmo mensual", () => {
+  const t = extractTrends("HbA1c 11.8% (hace 8 meses 7.4%), Cr 1.4 mg/dL (previa 0.9, hace 6 meses), peso 64 kg (hace 1 año 72)");
+  assert.equal(t.length, 3); assert.equal(t[0].prev, 7.4); assert.equal(Math.round(t[0].perMonth * 100) / 100, 0.55); assert.equal(t[2].months, 12);
+  assert.match(verifiedCalcs("glucosa 200, HbA1c 11.8% (hace 8 meses 7.4%)").join(" "), /≈\+0\.55 por mes/);
+});
+await t("GRADE preliminar baja por muestra pequeña y seguimiento corto", () => {
+  const g = gradeAssess({ level: "eca", title: "A pilot randomized trial", abstract: "We enrolled 48 patients. Single-center, 12 weeks of treatment." });
+  assert.equal(g.start, 4); assert.equal(g.final, 2); assert.ok(g.flags.length >= 3);
+  assert.equal(gradeAssess({ level: "guia", title: "", abstract: "" }).start, null);
+});
+await t("Interacciones encontradas en el texto de la ficha oficial, por clase o nombre", () => {
+  const drugs = [{ nombre: "glimepirida", generico_en: "glimepiride", clase_en: "sulfonylurea" }, { nombre: "omeprazol", generico_en: "omeprazole", clase_en: "proton pump inhibitor" }, { nombre: "losartán", generico_en: "losartan", clase_en: "angiotensin II receptor blocker" }];
+  const labels = new Map([["omeprazole", { interactions: "Omeprazole may increase exposure of drugs metabolized by CYP2C19. Monitor patients on sulfonylurea therapy.", url: "u" }]]);
+  const r = labelInteractions(drugs, labels);
+  assert.equal(r.length, 1); assert.equal(r[0].de, "omeprazol"); assert.equal(r[0].con, "glimepirida"); assert.match(r[0].texto, /sulfonylurea/);
+});
+await t("Fuentes nuevas: ficha FDA, HPO y Monarch con respuestas reales simuladas", async () => {
+  const src = createSources({ parseXML: null, getText: async url => {
+    if (url.includes("api.fda.gov")) return JSON.stringify({ results: [{ drug_interactions: ["7 DRUG INTERACTIONS ... sulfonylurea ..."], dosage_and_administration: ["Max 8 mg daily."], effective_time: "20240101" }] });
+    if (url.includes("clinicaltables")) return JSON.stringify([5, ["HP:0001508"], null, [["Failure to thrive"]]]);
+    if (url.includes("monarch")) return JSON.stringify([{ subject: { id: "MONDO:1", name: "Disease X" }, score: 12.34 }]);
+  } });
+  const L = await src.fetchLabel("Glimepiride"); assert.match(L.dosage, /Max 8 mg/);
+  const h = await src.toHPO("failure to thrive"); assert.equal(h.id, "HP:0001508");
+  const m = await src.monarchCandidates(["HP:0001508"]); assert.equal(m.items[0].name, "Disease X");
+});
+await t("Si Monarch falla, no inventa candidatos", async () => {
+  const src = createSources({ parseXML: null, getText: async () => { throw new Error("404"); } });
+  const m = await src.monarchCandidates(["HP:1"]); assert.equal(m.ok, false); assert.equal(m.items.length, 0);
+  assert.equal(await src.fetchLabel("x"), null);
+});
+await t("El Worker deja pasar las fuentes nuevas", async () => {
+  let seen = ""; globalThis.fetch = async u => { seen = u; return new Response("{}", { status: 200 }); };
+  for (const host of ["https://api.fda.gov/drug/label.json?search=x", "https://clinicaltables.nlm.nih.gov/api/hpo/v3/search?terms=x", "https://api-v3.monarchinitiative.org/v3/api/semsim/search?termset=HP:1"])
+    assert.equal((await worker.fetch(req("/api/proxy?url=" + encodeURIComponent(host)), env)).status, 200);
+});
 
 console.log("Presupuesto de tokens (aprox. 1 token ≈ 3.5 caracteres en español)");
 await t("Instrucciones del análisis de caso caben en el límite gratuito", () => {

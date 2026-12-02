@@ -197,5 +197,61 @@ export function createSources({ getText, parseXML }) {
     }));
   }
 
-  return { searchPubmed, searchTrials, searchPreprints };
+  // ---------- Fichas técnicas oficiales (openFDA, etiquetas de EE. UU.) ----------
+  const clip = (arr, n) => (Array.isArray(arr) ? arr.join(" ") : String(arr || "")).replace(/\s+/g, " ").trim().slice(0, n);
+  async function fetchLabel(generic) {
+    const g = String(generic || "").toLowerCase().replace(/[^a-z0-9 -]/g, "").trim();
+    if (!g) return null;
+    const url = `https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22${encodeURIComponent(g)}%22&limit=1`;
+    try {
+      const j = JSON.parse(await getText(url, "fda"));
+      const r = j.results?.[0]; if (!r) return null;
+      return {
+        generic: g, interactions: clip(r.drug_interactions, 20000), contraindications: clip(r.contraindications, 1200),
+        dosage: clip(r.dosage_and_administration, 1500), boxed: clip(r.boxed_warning, 800), renal: /renal|eGFR|creatinine clearance/i.test(clip(r.dosage_and_administration, 6000)),
+        effective: r.effective_time || "", url: `https://dailymed.nlm.nih.gov/dailymed/search.cfm?labeltype=all&query=${encodeURIComponent(g)}`,
+      };
+    } catch { return null; }
+  }
+
+  // ---------- Fenotipos: texto → HPO (NLM Clinical Tables) → enfermedades (Monarch) ----------
+  async function toHPO(term) {
+    try {
+      const j = JSON.parse(await getText(`https://clinicaltables.nlm.nih.gov/api/hpo/v3/search?terms=${encodeURIComponent(term)}&maxList=1`, "hpo"));
+      const id = j?.[1]?.[0]; const name = j?.[3]?.[0]?.[0] || j?.[3]?.[0];
+      return id ? { term, id, name: String(name || id) } : null;
+    } catch { return null; }
+  }
+  async function monarchCandidates(hpoIds, limit = 10) {
+    if (!hpoIds.length) return { ok: false, items: [] };
+    const url = `https://api-v3.monarchinitiative.org/v3/api/semsim/search?termset=${encodeURIComponent(hpoIds.join(","))}&group=${encodeURIComponent("Human Diseases")}&limit=${limit}`;
+    try {
+      const j = JSON.parse(await getText(url, "monarch"));
+      const arr = Array.isArray(j) ? j : (j.items || j.results || []);
+      const items = arr.map(x => ({
+        id: x.subject?.id || x.subject_id || x.id || "", name: x.subject?.name || x.subject_label || x.name || "",
+        score: Math.round((x.score ?? x.similarity?.average_score ?? 0) * 100) / 100,
+      })).filter(x => x.name);
+      return { ok: items.length > 0, items };
+    } catch { return { ok: false, items: [] }; }
+  }
+
+  return { searchPubmed, searchTrials, searchPreprints, fetchLabel, toHPO, monarchCandidates };
+}
+
+// Interacciones encontradas en el texto de las fichas oficiales (★★★): para cada par, ¿la ficha de A menciona a B o su clase?
+export function labelInteractions(drugs, labels) {
+  const out = [];
+  const termsOf = d => [d.generico_en, ...(String(d.clase_en || "").split(/[,;/]/))].map(x => String(x || "").trim().toLowerCase()).filter(x => x.length >= 4);
+  for (const a of drugs) {
+    const L = labels.get(a.generico_en); if (!L || !L.interactions) continue;
+    const sentences = L.interactions.split(/(?<=[.;])\s+/);
+    for (const b of drugs) {
+      if (a === b) continue;
+      const hits = [];
+      for (const t of termsOf(b)) for (const sn of sentences) if (sn.toLowerCase().includes(t) && !hits.includes(sn)) hits.push(sn);
+      if (hits.length) out.push({ de: a.nombre || a.generico_en, con: b.nombre || b.generico_en, texto: hits.slice(0, 2).join(" ").slice(0, 420), url: L.url });
+    }
+  }
+  return out;
 }

@@ -13,6 +13,17 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 1.4
+
+- **Verificación por código:** toda cifra estadística (%, HR, OR, sensibilidad…) que se atribuya a un PMID debe aparecer en el resumen de ese artículo; si no, se marca. Las tendencias del propio paciente ("HbA1c 11.8% (hace 8 meses 7.4%)") se calculan por mes. Tabla GRADE preliminar calculada por la página.
+- **Fichas técnicas oficiales (openFDA):** interacciones encontradas en el texto de la etiqueta (★★★) y dosis de referencia que recibe el revisor. Son etiquetas de EE. UU.
+- **Búsqueda en dos rondas:** otro modelo detecta qué preguntas decisivas quedaron sin evidencia y lanza hasta 2 búsquedas más.
+- **Junta entre modelos:** Contrario, Outsider y Genetista los escribe otro modelo sin ver el análisis; el análisis principal debe aceptar o rechazar cada voz.
+- **Caso de diagnóstico difícil (P2c):** fenotipo sin etiquetas previas, términos HPO (NLM), coincidencia de fenotipos (Monarch; si no responde, se omite), búsqueda por combinaciones de hallazgos, hasta 3 ciclos con reglas de paro, tabla de candidatos con el porcentaje que explica cada uno (calculado por la página), orden "primero lo tratable y urgente" y auditoría final de etiquetas.
+- **Mejora continua:** botones "Útil" / "Tenía un error" en cada análisis; se exportan desde Ajustes.
+- **Llevar a Claude:** copia todo lo reunido para continuar el caso con el skill completo.
+- Requiere actualizar el Worker (fuentes nuevas permitidas en el puente).
+
 ### Novedades de la versión 1.3
 
 - **Evidencia pertinente:** cada búsqueda lleva términos clave y la página descarta los artículos que no los mencionan; siempre hay una búsqueda de guías del síndrome principal (ventana de 8 años) y otra de exactitud de la prueba clave.

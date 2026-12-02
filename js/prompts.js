@@ -43,6 +43,7 @@ Responde SOLO con un objeto JSON válido (sin texto fuera de él) con esta forma
  "bisagras": [{"dato":"","por_que":"qué decisión cambia","estado":"PENDIENTE|DISPONIBLE|INOBTENIBLE"}],
  "busquedas": [{"proposito":"guia|tratamiento|diagnostico","consulta":"PubMed query in ENGLISH using MeSH terms, max 8 words, no filters","terminos":["2 a 4 palabras clave en inglés; un artículo pertinente debe contener al menos una en título o resumen"]}],
  "prueba_clave": {"prueba":"la prueba que más cambia la decisión","entidad":"para qué entidad","pretest_pct": 0,"base_pretest":"de dónde sale la probabilidad pre-prueba (prevalencia en población comparable o juicio clínico explícito)"},
+ "farmacos": [{"nombre":"como viene en el caso","generico_en":"nombre genérico en inglés, minúsculas","clase_en":"clase en inglés (ej. sulfonylurea, proton pump inhibitor, statin)","dosis":"como viene en el caso"}],
  "polifarmacia": [{"par":"fármaco A + fármaco B","direccion":"quién inhibe o induce a quién (A→B y B→A)","efecto":"","gravedad":"mayor|moderada|menor","manejo":""}],
  "exposiciones": "exposiciones ocupacionales (incluidos trabajos previos) y ambientales del caso, o \"no reportado\"",
  "funcional": "estado funcional actual y su tendencia, o \"no reportado\"",
@@ -66,7 +67,7 @@ Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiad
 ## 4. Lo que dice la evidencia
 Viñetas con [PMID:n] y el nivel indicado en la lista (guía, metaanálisis, ECA…). Señala si las guías discrepan entre sí. Señala si el paciente cae fuera de la población estudiada.
 ## 5. Junta clínica
-Una línea de posición + un riesgo que ve cada uno (si hay MEMO DE IMAGEN, el Arquitecto y el Empirista deben referirse a él; lo marcado "verificar" no es un hallazgo firme): Arquitecto (mecanismo que unifica), Contrario (¿y si el principal está mal?), Empirista (qué muestra la evidencia), Pragmático (qué se puede hacer esta semana en México), Minimalista (qué suspender o simplificar), Centinela (qué dato pendiente invertiría la recomendación). Deben discrepar en algo real. Cierra con: Convergencia · Tensión central · Punto ciego.
+Las VOCES INDEPENDIENTES (Contrario, Outsider, Genetista) ya las escribió otro modelo sin ver tu análisis; la página las muestra aparte. Tú escribes una línea de posición + un riesgo para: Arquitecto (mecanismo que unifica), Empirista (qué muestra la evidencia), Pragmático (qué se puede hacer esta semana en México), Minimalista (qué suspender o simplificar, usando las INTERACCIONES DE FICHA si las hay), Centinela (qué dato pendiente invertiría la recomendación). Si hay MEMO DE IMAGEN, el Arquitecto y el Empirista deben referirse a él. Luego, en "Respuesta a las voces independientes", acepta o rechaza cada una con su razón (ninguna se ignora). Cierra con: Convergencia, Tensión central, Punto ciego.
 ## 6. Plan
 Si hay bisagras pendientes, árbol: DECISIÓN: [dato] → SI [resultado A] → … / SI [resultado B] → … / MIENTRAS TANTO → intervención concreta, objetivo, cuándo reevaluar, y por qué no altera la prueba pendiente. Incluye: estudios en orden (primero lo tratable y urgente), tratamiento farmacológico y no farmacológico con su respaldo, metas, monitoreo con umbrales de acción, interconsultas necesarias.
 ## 7. Curso esperado y alarmas
@@ -167,3 +168,41 @@ Máximo 10 problemas, los más graves primero. Si no hay problemas: {"problemas"
 export const TEST_ACCURACY = `Busca en la EVIDENCIA la sensibilidad y especificidad de la PRUEBA para la ENTIDAD indicada. Usa solo cifras que aparezcan textualmente en un resumen. Responde SOLO con JSON válido:
 {"encontrado": true, "sens_pct": 0, "esp_pct": 0, "pmid": "", "poblacion": "en quién se midió", "frase": "frase exacta del resumen con las cifras"}
 Si ningún resumen trae ambas cifras: {"encontrado": false}. No uses conocimiento propio.`;
+
+// Segunda ronda de búsqueda (búsqueda iterativa del skill): ¿qué quedó sin evidencia?
+export const GAP_SEARCH = `Recibes un CASO ESTRUCTURADO y los TÍTULOS de la evidencia ya recuperada. Identifica hasta 2 preguntas clínicas decisivas que esa evidencia NO responde (criterio diagnóstico, umbral para iniciar un tratamiento, exactitud de una prueba, la entidad grave que falta). Responde SOLO con JSON válido:
+{"busquedas": [{"pregunta": "en español", "proposito": "guia|tratamiento|diagnostico", "consulta": "PubMed query in ENGLISH, MeSH terms, max 8 words", "terminos": ["2 a 4 palabras clave en inglés"]}]}
+Si la evidencia ya cubre lo decisivo: {"busquedas": []}.`;
+
+// Voces independientes de la junta, escritas por OTRO modelo sin ver el análisis principal.
+export const VOICES = `Eres parte de una junta clínica. Escribe SOLO las posiciones de tres miembros, sin ver lo que opinan los demás. Usa solo los datos del caso y de la evidencia; cita [PMID:n] solo de la lista. Responde SOLO con JSON válido:
+{"contrario": {"posicion": "¿y si la hipótesis principal está mal? cuál sería la alternativa concreta y qué la distinguiría", "riesgo": ""},
+ "outsider": {"posicion": "¿qué se está dando por hecho sin comprobar? pregunta ingenua pero pertinente", "riesgo": ""},
+ "genetista": {"posicion": "¿una entidad rara, hereditaria o de reciente descripción lo explicaría todo? cuál y con qué prueba; si no aplica, dilo", "riesgo": ""}}
+Cada campo 1 a 2 frases, en español. Deben discrepar de lo obvio cuando haya razón.`;
+
+// ---------- Modo diagnóstico difícil (P2c del skill) ----------
+export const DEEP_PHENOTYPE = `TAREA: convierte el caso en un vector de fenotipo. REGLA ANTI-ANCLAJE: separa los diagnósticos previos o sospechas (etiquetas) de los hallazgos; los hallazgos se escriben SIN mencionar ninguna etiqueta. Responde SOLO con JSON válido:
+{"core": [{"es": "hallazgo objetivo y reproducible, en español", "en": "término clínico en inglés para buscar en HPO", "raro": false}],
+ "soft": [{"es": "hallazgo subjetivo o de una sola vez", "en": ""}],
+ "negativos": [{"es": "lo que se buscó y salió ausente o normal, con el estudio", "en": ""}],
+ "temporal": "orden en que aparecieron los hallazgos",
+ "episodico": false, "exposiciones": "o no reportado",
+ "etiquetas_previas": ["diagnósticos o sospechas que trae el caso, con quién los dio si se sabe"]}
+Máximo 10 core. Marca "raro": true en los 3 hallazgos más específicos (no los más llamativos).`;
+
+export const DEEP_CYCLE = `TAREA: ciclo de investigación diagnóstica. Recibes SOLO el FENOTIPO (sin diagnósticos previos), CANDIDATOS DE MONARCH (coincidencia de fenotipos, si hay), CICLOS PREVIOS y EVIDENCIA. Genera candidatos que expliquen la combinación de hallazgos. Considera también: dos enfermedades comunes en lugar de una rara (Hickam), efectos adversos de fármacos, causas infecciosas, nutricionales, endocrinas y exposiciones con latencia larga. Responde SOLO con JSON válido:
+{"candidatos": [{"entidad": "nombre concreto", "explica": ["copia EXACTA de los hallazgos core que explica"], "no_explica": ["copia EXACTA de los hallazgos core que no explica"], "prueba": "prueba discriminante concreta", "tratable": true, "tiempo_sensible": false, "pmids": ["solo de la EVIDENCIA"], "nivel": "N0|N1|N2|N3"}],
+ "dos_patologias": "¿dos entidades comunes explican mejor? cuáles o 'no'",
+ "residuo": ["hallazgos que ningún candidato explica"],
+ "nuevas_busquedas": [{"consulta": "PubMed query in ENGLISH combining 2-3 findings, not a disease name", "terminos": ["palabras clave en inglés"]}]}
+Máximo 6 candidatos. Un candidato sin prueba discriminante no es candidato. No uses nombres de etiquetas previas como consulta.`;
+
+export const DEEP_AUDIT = `TAREA: auditoría de etiquetas previas (ciclo final). Recibes las ETIQUETAS PREVIAS y la TABLA DE CANDIDATOS. Para cada etiqueta: ¿qué hallazgos no explica?, ¿la exclusión o el diagnóstico se basó en una prueba adecuada, en el momento correcto? Markdown:
+## Auditoría de etiquetas previas
+| Etiqueta previa | Hallazgos que no explica | ¿Exclusión o diagnóstico adecuado? | Acción |
+## Lectura de la tabla de candidatos
+3 a 5 viñetas: cuál estudiar primero y por qué (primero lo tratable y urgente aunque sea menos probable), qué riesgo hay de anclaje, y a qué especialista o centro escalar si sigue sin diagnóstico.
+## Confianza
+Una línea: "Confianza: [banda] | Cambiaría si: [...] | Base: [...]".
+Estos son hipótesis para probar, no diagnósticos.`;
