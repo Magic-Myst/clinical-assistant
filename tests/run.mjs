@@ -178,14 +178,14 @@ await t("Tareas: el revisor usa otro modelo que el redactor", async () => {
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: b }), env)).json();
   assert.equal(j.task, "verify"); assert.notEqual(models[0], "openai/gpt-oss-120b"); assert.equal(j.content, "{}");
 });
-await t("Gemini revisa con su clave; Kimi (Workers AI) revisa sin clave extra", async () => {
+await t("Gemini revisa con su clave; Mistral (Workers AI) revisa sin clave extra", async () => {
   const urls = []; globalThis.fetch = async u => { urls.push(u); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
   const used = []; const AI = { run: async m => { used.push(m); return { response: "{}" }; } };
   const e2 = { ...env, GEMINI_API_KEY: "G", AI };
   const b = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", messages: [{ role: "user", content: "u" }] }) }), e2)).json();
   assert.match(urls[0], /generativelanguage/); assert.equal(b.provider, "gemini");
   const d = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_d", messages: [{ role: "user", content: "u" }] }) }), e2)).json();
-  assert.equal(d.provider, "cloudflare"); assert.match(used[0], /kimi/);
+  assert.equal(d.provider, "cloudflare"); assert.match(used[0], /mistral/);
   const h = await (await worker.fetch(req("/api/health"), e2)).json(); assert.ok(h.tasks.council_e.length && h.tasks.council_b[0].startsWith("gemini"));
 });
 await t("IA de Cloudflare: respaldo sin clave cuando lo demás se satura", async () => {
@@ -329,7 +329,7 @@ await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () =
 await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", async () => {
   _resetFreeCache(); let n = 0;
   globalThis.fetch = async (u, o) => {
-    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [{ id: "nvidia/nemotron-a:free", pricing: { prompt: "0", completion: "0" } }, { id: "z-ai/glm-b:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
+    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [{ id: "nvidia/nemotron-a:free", pricing: { prompt: "0", completion: "0" } }, { id: "baidu/ernie-b:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
     n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env)).json();
   assert.equal(j.content, "ok"); assert.equal(n, 2);
@@ -356,9 +356,9 @@ await t("Worker: elige solo modelos que hoy son gratis en OpenRouter, por famili
       { id: "z-ai/glm-5-air:free", context_length: 128000, pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
     sent.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 });
   };
-  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "u" }] }) }), env)).json();
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: "u" }] }) }), env)).json();
   assert.match(sent[0], /:free$/); assert.notEqual(sent[0], "deepseek/deepseek-chat-v3"); // solo modelos gratuitos
-  const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(h.tasks.council_d.some(x => /glm-5-air:free/.test(x))); assert.ok(!Object.values(h.tasks).flat().some(x => /chat-v3\)/.test(x)));
+  const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(h.tasks.council_c.some(x => /glm-5-air:free/.test(x))); assert.ok(!Object.values(h.tasks).flat().some(x => /chat-v3\)/.test(x)));
 });
 await t("Worker: Workers AI entrega texto en cualquiera de sus formatos y sin el razonamiento <think>", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 429 });
@@ -417,13 +417,13 @@ await t("Worker: descarta modelos de música, diminutos y prefiere los grandes (
   assert.ok(h.tasks.council_b.some(x => /gemma-4-31b/.test(x)));
 });
 
-await t("Worker: DeepSeek en Workers AI revisa con el texto completo (ya no hay versión corta por GitHub)", async () => {
+await t("Worker: GLM en Workers AI revisa con el texto completo (ya no hay versión corta por GitHub)", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 500 });
   const used = []; const AI = { run: async (m, i) => { used.push([m, i.max_tokens]); return { response: "{}" }; } };
   const h = await (await worker.fetch(req("/api/health"), { ...env, AI })).json();
-  assert.match(h.tasks.council_c[0], /deepseek/); assert.deepEqual(h.compact_tasks, []);
+  assert.match(h.tasks.council_c[0], /glm-4\.7/); assert.deepEqual(h.compact_tasks, []);
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", max_tokens: 1500, messages: [{ role: "user", content: "x".repeat(40000) }] }) }), { ...env, AI })).json();
-  assert.equal(j.content, "{}"); assert.match(used[0][0], /deepseek/);
+  assert.equal(j.content, "{}"); assert.match(used[0][0], /glm/);
 });
 await t("Worker: sin token de GitHub, el revisor 3 cae a la IA de Cloudflare", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 500 });
@@ -610,16 +610,16 @@ await t("Candado de dosis: marca dosis y metas nuevas, respeta las del caso", ()
 console.log("Versión 3.7");
 await t("Worker: un modelo retirado de Cloudflare se salta solo y no se vuelve a intentar", async () => {
   _resetDead(); globalThis.fetch = async () => new Response("{}", { status: 429 });
-  const tried = []; const AI = { run: async m => { tried.push(m); if (/deepseek-v4-pro/.test(m)) throw new Error("5028: " + m + " was deprecated on 2026-11-20"); return { response: "{}" }; } };
-  const call = async () => (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI })).json();
+  const tried = []; const AI = { run: async m => { tried.push(m); if (/llama-4-scout/.test(m)) throw new Error("5028: " + m + " was deprecated on 2026-11-20"); return { response: "{}" }; } };
+  const call = async () => (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI })).json();
   const a = await call(); assert.equal(a.content, "{}"); assert.match(a.fallbacks[0], /deprecated/);
-  tried.length = 0; const b = await call(); assert.ok(!tried.some(m => /deepseek-v4-pro/.test(m)), tried.join()); assert.equal(b.content, "{}");
+  tried.length = 0; const b = await call(); assert.ok(!tried.some(m => /llama-4-scout/.test(m)), tried.join()); assert.equal(b.content, "{}");
   _resetDead();
 });
 await t("Worker: la prueba de modelos dice cuáles responden", async () => {
-  _resetDead(); const AI = { run: async m => { if (/kimi-k2\.6/.test(m)) throw new Error("5035: Model is not available"); return { response: "OK" }; } };
+  _resetDead(); const AI = { run: async m => { if (/glm-4\.7/.test(m)) throw new Error("5035: Model is not available"); return { response: "OK" }; } };
   const h = await (await worker.fetch(req("/api/health?probe=1"), { ...env, AI })).json();
-  assert.equal(h.version, "1.18"); assert.match(h.probe["@cf/moonshotai/kimi-k2.6"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
+  assert.equal(h.version, "1.19"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
   _resetDead();
 });
 await t("Continuación: si el modelo reinicia la tabla, no se duplica", () => {

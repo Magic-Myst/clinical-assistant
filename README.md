@@ -205,6 +205,9 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### Worker 1.19
+- Consejo armado con la prueba real de modelos del 2 de diciembre de 2026: Cloudflare retiró DeepSeek, Kimi, Nemotron y QwQ el 20 de noviembre. Revisores: Qwen (Groq/Cloudflare), Google (Gemini/Gemma 4), Zhipu (GLM 4.7), Mistral Small 3.1, NVIDIA Nemotron o Baidu ERNIE (OpenRouter, con respaldo Llama 3.3) y Meta Llama 4 Scout (con respaldo GPT-OSS 20B).
+
 ### 3.7 (Worker 1.18)
 - Worker: un modelo de Cloudflare retirado o inexistente se recuerda 24 h y se salta sin gastar tiempo. Cada familia tiene varios nombres de modelo y respaldos gratuitos. "Probar conexión" hace una prueba real de cada modelo de Cloudflare y dice cuáles responden.
 - El acta del consejo dice qué modelos fallaron antes de que respondiera cada revisor.

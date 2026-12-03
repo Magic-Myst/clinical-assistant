@@ -42,24 +42,21 @@ const ghp = (pattern, opts = {}) => ({ name: "github", url: GHM, key: "GITHUB_MO
 const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "free:" + pattern, extra: { reasoning: { effort: "low", max_tokens: 1500 } }, minTokens: 6000 });
 const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
 const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const CF = { // Workers AI (incluido en Cloudflare, sin clave extra). Varios nombres por familia: los retirados se descartan solos.
-  gptoss: "@cf/openai/gpt-oss-120b", gptoss20: "@cf/openai/gpt-oss-20b", qwen: "@cf/qwen/qwen3.8-27b", qwq: "@cf/qwen/qwq-32b", qwen30: "@cf/qwen/qwen3-30b-a3b-fp8",
-  deepseek: "@cf/deepseek-ai/deepseek-v4-pro-0813", deepseek2: "@cf/deepseek-ai/deepseek-v4.1-flash-1017", r1: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-  kimi: "@cf/moonshotai/kimi-k2.6", kimi2: "@cf/moonshotai/kimi-k2.5", glm: "@cf/zai-org/glm-4.7-flash", glm2: "@cf/zai-org/glm-5.3-flash",
-  gemma: "@cf/google/gemma-4-26b-a4b-it", gemma3: "@cf/google/gemma-3-12b-it", nemotron: "@cf/nvidia/nemotron-3-120b-a12b",
-  mistral: "@cf/mistralai/mistral-small-3.1-24b-instruct", scout: "@cf/meta/llama-4-scout-17b-16e-instruct",
+const CF = { // Workers AI: solo los modelos que respondieron en la prueba real del 2 de dic de 2026 (DeepSeek, Kimi y Nemotron se retiraron el 20 de nov).
+  gptoss: "@cf/openai/gpt-oss-120b", gptoss20: "@cf/openai/gpt-oss-20b", qwen: "@cf/qwen/qwen3.8-27b", gemma: "@cf/google/gemma-4-26b-a4b-it",
+  glm: "@cf/zai-org/glm-4.7-flash", mistral: "@cf/mistralai/mistral-small-3.1-24b-instruct", scout: "@cf/meta/llama-4-scout-17b-16e-instruct",
 };
 const DEFAULT_PROVIDERS = {
-  // Redactor: Gemini Flash razonando; GPT-OSS 120B en Groq y en Workers AI; luego DeepSeek y los gratuitos.
+  // Redactor: Gemini Flash razonando; GPT-OSS 120B en Groq y en Workers AI; luego GLM y los gratuitos.
   main: [{ ...gem("gemini-flash-latest"), extra: { reasoning_effort: "medium" } }, groq("openai/gpt-oss-120b", { reasoning_effort: "medium" }), cf(CF.gptoss),
-    cf(CF.deepseek), cf(CF.r1), gem("gemini-flash-lite-latest"), orf("deepseek|qwen3|gpt-oss|glm|kimi"), or("openrouter/free"), cf(CF_LLAMA)],
-  // Consejo: cada revisor de una familia distinta; cada familia con varios nombres y respaldos gratuitos.
-  verify: [groq("qwen/qwen3.8-27b"), cf(CF.qwen), cf(CF.qwen30), cf(CF.qwq), orf("qwen")],                                  // Qwen (Alibaba)
-  council_b: [gem("gemini-flash-lite-latest"), gem("gemini-flash-latest"), cf(CF.gemma), cf(CF.gemma3), orf("gemma|gemini")],  // Google
-  council_c: [cf(CF.deepseek), cf(CF.deepseek2), cf(CF.r1), orf("deepseek"), orf("any#2")],                                  // DeepSeek
-  council_d: [cf(CF.kimi), cf(CF.kimi2), cf(CF.glm), cf(CF.glm2), orf("kimi|glm"), orf("any#1")],                             // Moonshot (Kimi) / Zhipu (GLM)
-  council_e: [cf(CF.nemotron), orf("nemotron"), cf(CF.mistral), orf("any#0")],                                                // NVIDIA / Mistral
-  council_f: [groq("openai/gpt-oss-20b"), cf(CF.gptoss20), cf(CF.scout), cf(CF_LLAMA)],                                      // OpenAI GPT-OSS / Meta
+    gem("gemini-flash-lite-latest"), cf(CF.glm), orf("qwen3|gpt-oss|glm|nemotron"), or("openrouter/free"), cf(CF_LLAMA)],
+  // Consejo: seis familias distintas, todas con modelos que hoy responden; cada una con respaldo.
+  verify: [groq("qwen/qwen3.8-27b"), cf(CF.qwen), orf("qwen")],                                         // Qwen (Alibaba)
+  council_b: [gem("gemini-flash-lite-latest"), gem("gemini-flash-latest"), cf(CF.gemma), orf("gemma|gemini")], // Google
+  council_c: [cf(CF.glm), orf("glm"), orf("any#1")],                                                   // Zhipu (GLM)
+  council_d: [cf(CF.mistral), orf("mistral"), orf("any#2")],                                           // Mistral
+  council_e: [orf("nemotron"), orf("ernie"), cf(CF_LLAMA)],                                             // NVIDIA Nemotron (OpenRouter) o Baidu; si no, Llama 3.3
+  council_f: [cf(CF.scout), groq("openai/gpt-oss-20b"), cf(CF.gptoss20)],                                // Meta (Llama 4); si no, GPT-OSS 20B
   vision_a: [groq("qwen/qwen3.8-27b"), groq("meta-models/muse-spark-open"), or("openrouter/free")],
   vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), or("openrouter/free")],
 };
@@ -346,14 +343,14 @@ export default {
           DEAD.delete(m); return [m, out ? "responde" : "sin respuesta"]; }
         catch (e) { const msg = String(e?.message || e); if (GONE.test(msg)) DEAD.set(m, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) }); return [m, "error: " + msg.slice(0, 140)]; }
       }));
-      return json({ ok: true, version: "1.18", probe: Object.fromEntries(res) }, 200, cors);
+      return json({ ok: true, version: "1.19", probe: Object.fromEntries(res) }, 200, cors);
     }
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.18", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.19", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);
