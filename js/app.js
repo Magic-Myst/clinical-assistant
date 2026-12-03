@@ -1660,6 +1660,7 @@ async function runVademecum(q = $("vad-q").value, mode = $("vad-modo").value) {
 }
 const MX_SECS = [["indicaciones", "Indicaciones", true], ["dosis", "Vía de administración y dosis", true], ["contraindicaciones", "Contraindicaciones y precauciones", true],
   ["interacciones", "Interacciones", false], ["adversos", "Efectos adversos", false], ["embarazo", "Riesgo en el embarazo", false], ["generalidades", "Generalidades (mecanismo de acción)", false], ["descripcion", "Presentaciones del Compendio", false]];
+const isoToMx = t => String(t).replace(/(\d{4})-(\d{2})-(\d{2})/g, (m, y, mo, d) => `${+d}/${+mo}/${y}`).replace(/^CNIS\b/, "la versión 2025 del Compendio");
 const paras = t => esc(t).split("\n").map(l => `<p>${l}</p>`).join("");
 function openFichaMX(g) {
   const box = $("vad-ficha"); const m = g[0];
@@ -1678,7 +1679,7 @@ function openFichaMX(g) {
     ${secs}
     <p class="vad-links"><button type="button" class="btn btn-small" data-vad-fda="${esc(m.nombre)}">Ficha de EE. UU. (FDA)</button> <button type="button" class="btn btn-small" data-vad-eu="${esc(m.nombre)}">Ficha técnica europea completa</button> <a href="${COFEPRIS_VISOR}" target="_blank" rel="noopener">Marcas y registros en México (COFEPRIS)</a></p>
     <div id="vad-extra"></div>
-    <p class="hint">Texto oficial del Compendio Nacional de Insumos para la Salud (Consejo de Salubridad General), copiado sin cambios de ${src.map(f => f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.doc || "el DOF")}</a>` : esc(f.doc || "")).join(" y ")}${m.pagina ? `, página ${m.pagina} del PDF` : ""}. El Compendio es la referencia del sector público; la IPP de cada marca puede agregar indicaciones.</p>
+    <p class="hint">Texto oficial del Compendio Nacional de Insumos para la Salud (Consejo de Salubridad General), copiado sin cambios de ${src.map(f => f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(isoToMx(f.doc || "el DOF"))}</a>` : esc(isoToMx(f.doc || ""))).join(" y ")}${m.pagina ? `, página ${m.pagina} del PDF` : ""}. El Compendio es la referencia del sector público; la IPP de cada marca puede agregar indicaciones.</p>
   </article>`;
   box.scrollIntoView({ behavior: "smooth", block: "start" });
 }

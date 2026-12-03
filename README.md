@@ -205,6 +205,14 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.19: Vademécum centrado en México
+- La ficha principal es la del **Compendio Nacional de Insumos para la Salud** (Consejo de Salubridad General, DOF): indicaciones, vía y dosis, contraindicaciones y precauciones, interacciones, efectos adversos, riesgo en el embarazo, generalidades y presentaciones con sus claves. Son 1,323 medicamentos: la versión 2025 más sus 16 actualizaciones hasta el 10/11/2026.
+- **Se actualiza solo.** La tarea de GitHub `actualizar-vademecum.yml` corre cada lunes. Revisa el índice del DOF (con reintentos y una ventana de 60 días), lee cada actualización en HTML de sidof.segob.gob.mx y vuelve a armar `data/cnis.json`. Si el Consejo emite una versión completa nueva, la toma como base. Si algo falla, no publica y la página sigue con la última versión buena.
+- Las bajas oficiales no borran el medicamento: se muestra el aviso "excluido del Compendio", con la fecha y el enlace al DOF.
+- **Marcas:** se identifica la sal con el registro europeo (CIMA) o con la FDA, y se muestra la ficha mexicana de esa sal. El Visor de COFEPRIS tiene captcha, así que solo se enlaza; no se consulta automáticamente.
+- **Consulta adicional:** la ficha de la FDA (oficial, en inglés: indicaciones, dosis, contraindicaciones, advertencias, efectos adversos, interacciones y embarazo) y la ficha técnica europea completa.
+- La versión de la página (APP_VERSION) había quedado en "3.1"; ahora va al día y sirve para renovar en caché los datos del Compendio.
+
 ### 3.18 (Worker 1.24): Vademécum
 - Sección nueva, Vademécum. Busca por nombre comercial, por sal o por indicación. Para la indicación usa el texto de la sección 4.1 de la ficha técnica, por código y sin IA. Muestra la ficha técnica oficial completa en español de CIMA (AEMPS), por secciones: indicaciones, dosis, contraindicaciones, advertencias, interacciones, embarazo, efectos adversos y sobredosis. El HTML se limpia antes de mostrarlo. Incluye enlaces a la ficha completa, al PDF, a CIMA y al Visor de Registros Sanitarios de COFEPRIS.
 - Los resultados se agrupan por sal; el representante de cada grupo es la marca de referencia comercializada.
