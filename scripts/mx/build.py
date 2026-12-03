@@ -70,13 +70,18 @@ def apply(meds, upd, fuente):
                 meds[i] = m
             log[kind].append(m["nombre"])
     if upd["bajas"]:
+        # Las bajas no borran el medicamento: se anotan (fecha, claves y enlace) y, si se excluyeron todas sus claves
+        # conocidas, se marca como excluido. Así nada desaparece por un error de lectura y el médico ve el aviso oficial.
         gone = set(upd["bajas"])
         for m in meds:
-            before = len(m["claves"]); m["claves"] = [c for c in m["claves"] if c not in gone]
-            log["bajas"] += before - len(m["claves"])
-            if before and not m["claves"]:
-                m["_baja"] = True
-        meds[:] = [m for m in meds if not m.get("_baja")]
+            hit = [c for c in m["claves"] if c in gone]
+            if not hit:
+                continue
+            m["claves"] = [c for c in m["claves"] if c not in gone]
+            m.setdefault("excluidas", []).append({"fecha": fuente["fecha"], "claves": hit, "url": fuente["url"]})
+            log["bajas"] += len(hit)
+            if not m["claves"]:
+                m["excluido"] = {"fecha": fuente["fecha"], "url": fuente["url"]}
     return log
 
 
@@ -86,8 +91,11 @@ def main():
     meta = json.load(open(META, encoding="utf-8")) if os.path.exists(META) else {}
     today = datetime.date.today()
     base = meta.get("base") or BASE_DEFAULT
-    since = datetime.date.fromisoformat(meta.get("revisado_hasta", base["fecha"])) - datetime.timedelta(days=3)
-    pubs = scan(since, today)
+    # Se vuelve a revisar una ventana de 60 días: si un día el DOF no respondió, la siguiente corrida lo recupera.
+    since = min(datetime.date.fromisoformat(meta.get("revisado_hasta", base["fecha"])), today - datetime.timedelta(days=60))
+    if "revisado_hasta" not in meta: since = datetime.date.fromisoformat(base["fecha"])
+    pubs, failed = scan(since, today)
+    if failed: print("Días del DOF que no respondieron (se revisarán de nuevo):", ", ".join(failed))
     known = {u["codigo"] for u in meta.get("actualizaciones", [])} | {base["codigo"]}
     nuevas = [p for p in pubs if p["codigo"] not in known]
     # ¿Versión completa nueva? Pasa a ser la base y las actualizaciones anteriores dejan de aplicar.
@@ -120,7 +128,7 @@ def main():
     meds.sort(key=lambda m: norm(m["nombre"]))
     json.dump(meds, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     meta = {"base": base, "base_url": dof_url(base["codigo"], base["fecha"]), "actualizaciones": updates,
-            "revisado_hasta": today.isoformat(), "generado": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%MZ"), "total": len(meds)}
+            "revisado_hasta": (min(datetime.date.fromisoformat(d) for d in failed) - datetime.timedelta(days=1)).isoformat() if failed else today.isoformat(), "generado": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%MZ"), "total": len(meds)}
     json.dump(meta, open(META, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(len(meds), "medicamentos;", len(updates), "actualizaciones aplicadas")
 

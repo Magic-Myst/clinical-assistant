@@ -1,21 +1,21 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.18";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.18";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.18";
-import * as P from "./prompts.js?v=3.18";
-import { deidentify } from "./deid.js?v=3.18";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.18";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.18";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.18";
-import { createVademecum, sanitizeFicha, findDrugNames, SECTIONS, COFEPRIS_VISOR } from "./vademecum.js?v=3.18";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.18";
-import { safetyFixes } from "./safety.js?v=3.18";
-import { drugsFromText, translateQuery, looksSpanish, DRUG_NAMES } from "./dict.js?v=3.18";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.18";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.18";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.18";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.18";
-import { shrinkImage } from "./images.js?v=3.18";
-export const APP_VERSION = "3.1";
+import { loadSettings, saveSettings } from "./config.js?v=3.19";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.19";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.19";
+import * as P from "./prompts.js?v=3.19";
+import { deidentify } from "./deid.js?v=3.19";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.19";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.19";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.19";
+import { createVademecum, createMexico, EMBARAZO, sanitizeFicha, findDrugNames, SECTIONS, COFEPRIS_VISOR } from "./vademecum.js?v=3.19";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.19";
+import { safetyFixes } from "./safety.js?v=3.19";
+import { drugsFromText, translateQuery, looksSpanish, DRUG_NAMES, drugNamesEN } from "./dict.js?v=3.19";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.19";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.19";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.19";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.19";
+import { shrinkImage } from "./images.js?v=3.19";
+export const APP_VERSION = "3.19";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -1618,28 +1618,92 @@ refreshStatus();
 // ---------------- Vademécum (fichas técnicas oficiales de CIMA, sin IA) ----------------
 const vad = createVademecum({ getText: (u, k) => client.getText(u, k), searchInFicha: (sec, q) => client.cimaSearch(sec, q) });
 let VAD = { groups: [] };
+// Búsqueda: primero el Compendio Nacional (México). Si es una marca, se identifica su sal (registro europeo) y se
+// muestra la ficha mexicana de esa sal. La ficha europea completa y la de la FDA quedan como consulta adicional.
+const mx = createMexico(async (u, v) => { const r = await fetch(v ? `${u}?v=${encodeURIComponent(v)}` : u, v ? {} : { cache: "no-cache" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+let MXR = [];
+const cap = s => String(s || "").toLowerCase().replace(/(^|[\s/(-])\p{L}/gu, c => c.toUpperCase());
 async function runVademecum(q = $("vad-q").value, mode = $("vad-modo").value) {
-  const st = $("vad-estado"), btn = $("vad-btn"); $("vad-ficha").innerHTML = "";
-  if (String(q).trim().length < 3) { show(st, "Escriba al menos 3 letras.", "warn"); return; }
+  const st = $("vad-estado"), btn = $("vad-btn"); $("vad-ficha").innerHTML = ""; $("vad-resultados").innerHTML = "";
+  q = String(q).trim(); if (q.length < 3) { show(st, "Escriba al menos 3 letras.", "warn"); return; }
   busy(btn, true, "Buscando…");
   try {
-    const r = await vad.search(q, mode); VAD = r;
-    if (!r.groups.length) {
-      $("vad-resultados").innerHTML = "";
-      show(st, mode === "indicacion" ? `No se encontraron fichas cuya indicación mencione «${esc(q)}». Pruebe con el término que usaría una ficha técnica (por ejemplo «diabetes mellitus tipo 2», «hipertensión arterial», «insuficiencia cardiaca»).`
-        : `No se encontró «${esc(q)}». Si es una marca que solo existe en México, busque por la sal (principio activo).`, "warn");
+    let groups = [], via = "";
+    try { groups = await mx.search(q, mode); } catch (e) { show(st, `No se pudo cargar el Compendio Nacional (${esc(e.message)}).`, "alert"); }
+    if (!groups.length && mode !== "indicacion") { // ¿marca comercial? se busca su sal
+      try {
+        const r = await vad.search(q, "nombre"); const salts = [...new Set(r.groups.map(g => g.salt))].slice(0, 4);
+        for (const salt of salts) { const g = await mx.search(salt); if (g.length) { groups.push(...g.slice(0, 2)); via = `«${q}» contiene ${salt} (identificado en el registro europeo de marcas). `; } }
+      } catch { /* sin registro europeo: se sigue */ }
+      if (!groups.length) { // marca de EE. UU.: la FDA dice el genérico en inglés; su raíz basta para hallar la sal en español
+        for (const gen of (await sources.fdaBrandGeneric(q)).slice(0, 3)) {
+          for (const part of gen.split(/\s+and\s+|,\s*/)) { const root = part.split(" ")[0].replace(/e$/, ""); const g = root.length > 4 ? await mx.search(root) : [];
+            if (g.length) { groups.push(...g.slice(0, 2)); via = `«${q}» contiene ${gen} (según la FDA). `; } }
+        }
+      }
+    }
+    MXR = groups;
+    const meta = mx.meta();
+    const when = meta ? `Compendio Nacional de Insumos para la Salud al ${fmtDate(meta.revisado_hasta)}` : "Compendio Nacional de Insumos para la Salud";
+    if (!groups.length) {
+      show(st, mode === "indicacion" ? `Ningún medicamento del Compendio Nacional menciona «${esc(q)}» en sus indicaciones. Pruebe con el término de la ficha (por ejemplo «diabetes mellitus tipo 2», «hipertensión arterial», «insuficiencia cardiaca»).`
+        : `«${esc(q)}» no está en el Compendio Nacional (que reúne los medicamentos del sector público). Puede consultar la <button type="button" class="btn-link" data-vad-eu="${esc(q)}">ficha técnica europea</button> o la <button type="button" class="btn-link" data-vad-fda="${esc(q)}">ficha de la FDA</button>.`, "warn");
       return;
     }
     st.hidden = true;
-    $("vad-resultados").innerHTML = `<p class="hint">${plural(r.groups.length, "sal encontrada", "sales encontradas")} por ${esc(r.how)}; ${plural(r.total, "presentación", "presentaciones")} comercializadas.</p>
-      <ul class="vad-list">${r.groups.slice(0, 40).map((g, i) => `<li><button type="button" class="vad-item" data-vad-g="${i}"><span class="vad-salt">${esc(g.salt)}</span><span class="vad-sub">${g.brands.length ? esc(g.brands.join(", ")) : "Genéricos"}; ${plural(g.count, "presentación", "presentaciones")}</span></button></li>`).join("")}</ul>`;
-    if (r.groups.length === 1) openFicha(r.groups[0].rep, r.groups[0]);
-  } catch (e) { show(st, `No se pudo consultar CIMA ahora (${esc(e.message)}). Puede abrir la búsqueda directamente en <a href="https://cima.aemps.es/cima/publico/lista.html" target="_blank" rel="noopener">CIMA</a>.`, "alert"); }
-  finally { busy(btn, false); }
+    $("vad-resultados").innerHTML = `<p class="hint">${esc(via)}${plural(groups.length, "medicamento", "medicamentos")} en el ${esc(when)}.</p>
+      <ul class="vad-list">${groups.map((g, i) => { const m = g[0]; const ind = (m.indicaciones || "").split("\n")[0];
+        const off = g.every(x => x.excluido);
+        return `<li><button type="button" class="vad-item" data-vad-mx="${i}"><span class="vad-salt">${esc(cap(m.nombre))}${off ? " (excluido del Compendio)" : ""}</span><span class="vad-sub">${esc([...new Set(g.map(x => x.grupo).filter(Boolean))].join("; "))}${ind ? `. ${esc(ind.slice(0, 140))}` : ""}</span></button></li>`; }).join("")}</ul>`;
+    if (groups.length === 1) openFichaMX(groups[0]);
+  } finally { busy(btn, false); }
 }
-async function openFicha(m, g) {
-  const box = $("vad-ficha"); box.innerHTML = `<p class="hint">Abriendo la ficha técnica de ${esc(m.nombre)}…</p>`;
+const MX_SECS = [["indicaciones", "Indicaciones", true], ["dosis", "Vía de administración y dosis", true], ["contraindicaciones", "Contraindicaciones y precauciones", true],
+  ["interacciones", "Interacciones", false], ["adversos", "Efectos adversos", false], ["embarazo", "Riesgo en el embarazo", false], ["generalidades", "Generalidades (mecanismo de acción)", false], ["descripcion", "Presentaciones del Compendio", false]];
+const paras = t => esc(t).split("\n").map(l => `<p>${l}</p>`).join("");
+function openFichaMX(g) {
+  const box = $("vad-ficha"); const m = g[0];
+  const secs = MX_SECS.map(([k, t, open]) => {
+    const vals = [...new Set(g.map(x => x[k]).filter(Boolean))]; if (!vals.length) return "";
+    const body = k === "embarazo" ? vals.map(v => `<p>${esc(EMBARAZO[v.trim()] || v)}</p>`).join("") : vals.map(paras).join("<hr>");
+    const claves = k === "descripcion" ? `<p class="hint">Claves del Compendio: ${esc([...new Set(g.flatMap(x => x.claves || []))].join(", "))}</p>` : "";
+    return `<details class="vad-sec"${open ? " open" : ""}><summary>${esc(t)}</summary><div class="vad-txt">${body}${claves}</div></details>`;
+  }).join("");
+  const src = [...new Map(g.map(x => [x.fuente?.url, x.fuente])).values()].filter(Boolean);
+  box.innerHTML = `<article class="vad-card" id="vad-card">
+    <h2>${esc(cap(m.nombre))}</h2>
+    <p class="m">${esc([...new Set(g.map(x => x.grupo).filter(Boolean))].join("; "))}</p>
+    ${g.every(x => x.excluido) ? `<p class="notice warn">El Consejo de Salubridad General excluyó este medicamento del Compendio el ${esc(fmtDate(g[0].excluido.fecha))} (<a href="${esc(g[0].excluido.url)}" target="_blank" rel="noopener">DOF</a>). Ya no forma parte del cuadro del sector público; la ficha se muestra como referencia.</p>`
+      : g.some(x => (x.excluidas || []).length) ? `<p class="hint">Presentaciones excluidas del Compendio: ${g.flatMap(x => x.excluidas || []).map(e => `${esc(e.claves.join(", "))} el ${esc(fmtDate(e.fecha))} (<a href="${esc(e.url)}" target="_blank" rel="noopener">DOF</a>)`).join("; ")}.</p>` : ""}
+    ${secs}
+    <p class="vad-links"><button type="button" class="btn btn-small" data-vad-fda="${esc(m.nombre)}">Ficha de EE. UU. (FDA)</button> <button type="button" class="btn btn-small" data-vad-eu="${esc(m.nombre)}">Ficha técnica europea completa</button> <a href="${COFEPRIS_VISOR}" target="_blank" rel="noopener">Marcas y registros en México (COFEPRIS)</a></p>
+    <div id="vad-extra"></div>
+    <p class="hint">Texto oficial del Compendio Nacional de Insumos para la Salud (Consejo de Salubridad General), copiado sin cambios de ${src.map(f => f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.doc || "el DOF")}</a>` : esc(f.doc || "")).join(" y ")}${m.pagina ? `, página ${m.pagina} del PDF` : ""}. El Compendio es la referencia del sector público; la IPP de cada marca puede agregar indicaciones.</p>
+  </article>`;
   box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+// Ficha de la FDA (EE. UU.): oficial y completa, en inglés.
+async function openFDA(nombre) {
+  const box = $("vad-extra") || $("vad-ficha"); box.innerHTML = `<p class="hint">Buscando la ficha de la FDA…</p>`;
+  let L = null, used = "";
+  for (const en of drugNamesEN(nombre)) { L = await sources.fetchLabel(en); if (L) { used = en; break; } }
+  if (!L) { box.innerHTML = `<p class="notice warn">No se encontró la ficha de la FDA para «${esc(nombre)}». Puede buscarla en <a href="https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=${encodeURIComponent(nombre)}" target="_blank" rel="noopener">DailyMed</a>.</p>`; return; }
+  const sec = (t, v, open = false) => v ? `<details class="vad-sec"${open ? " open" : ""}><summary>${esc(t)}</summary><div class="vad-txt" lang="en">${paras(v)}</div></details>` : "";
+  box.innerHTML = `<section class="vad-card"><h3>Ficha de la FDA (EE. UU.): ${esc(used)}${L.brand ? ` (${esc(L.brand)})` : ""}</h3>
+    ${L.boxed ? `<div class="notice alert" lang="en"><strong>Recuadro de advertencia:</strong> ${esc(L.boxed)}</div>` : ""}
+    ${sec("Indicaciones (Indications and usage)", L.indications, true)}${sec("Dosis (Dosage and administration)", L.dosageFull || L.dosage, true)}${sec("Contraindicaciones", L.contraindications)}${sec("Advertencias y precauciones", L.warnings)}${sec("Efectos adversos", L.adverse)}${sec("Interacciones", (L.interactions || "").slice(0, 4000))}${sec("Embarazo y poblaciones especiales", L.pregnancy)}
+    <p class="hint">Texto oficial de la etiqueta de la FDA, en inglés${L.effective ? `, versión ${esc(L.effective.slice(0, 4))}` : ""}. <a href="${esc(L.url)}" target="_blank" rel="noopener">Ver en DailyMed</a>. Las indicaciones aprobadas en EE. UU. pueden diferir de las de México.</p></section>`;
+}
+async function openEU(nombre) {
+  const box = $("vad-extra") || $("vad-ficha"); box.innerHTML = `<p class="hint">Buscando la ficha técnica europea…</p>`;
+  try {
+    const r = await vad.search(nombre, "auto"); const g = r.groups[0];
+    if (!g) { box.innerHTML = `<p class="notice warn">No se encontró «${esc(nombre)}» en el registro europeo (CIMA).</p>`; return; }
+    await openFicha(g.rep, g, box);
+  } catch (e) { box.innerHTML = `<p class="notice alert">No se pudo consultar el registro europeo (${esc(e.message)}).</p>`; }
+}
+async function openFicha(m, g, box = $("vad-ficha")) {
+  box.innerHTML = `<p class="hint">Abriendo la ficha técnica de ${esc(m.nombre)}…</p>`;
   try {
     const d = await vad.detail(m.nregistro); const med = d.med || m;
     const pa = (med.principiosActivos || []).map(p => `${String(p.nombre || "").toLowerCase()}${p.cantidad ? ` ${p.cantidad} ${p.unidad || ""}` : ""}`).join(" + ");
@@ -1653,12 +1717,15 @@ async function openFicha(m, g) {
       ${secs || whole || `<p class="notice warn">Esta ficha no está disponible por secciones. Ábrala completa en los enlaces de abajo.</p>`}
       <p class="vad-links"><a href="${esc(d.ftHtml)}" target="_blank" rel="noopener">Ficha técnica completa</a>${d.ftPdf ? ` <a href="${esc(d.ftPdf)}" target="_blank" rel="noopener">Ficha en PDF</a>` : ""} <a href="${esc(d.web)}" target="_blank" rel="noopener">Ver en CIMA</a> <a href="${COFEPRIS_VISOR}" target="_blank" rel="noopener">Registro en México (COFEPRIS)</a></p>
       ${others}
-      <p class="hint">Texto oficial de la ficha técnica autorizada por la AEMPS (España), mostrado sin cambios. Compruebe la IPP vigente en México antes de prescribir.</p>
+      <p class="hint">Ficha técnica europea: texto oficial autorizado por la AEMPS (España), mostrado sin cambios. Es más detallada que el Compendio; compruebe la IPP vigente en México antes de prescribir.</p>
     </article>`;
   } catch (e) { box.innerHTML = `<p class="notice alert">No se pudo abrir la ficha (${esc(e.message)}). <a href="https://cima.aemps.es/cima/publico/detalle.html?nregistro=${encodeURIComponent(m.nregistro)}" target="_blank" rel="noopener">Ábrala en CIMA</a>.</p>`; }
 }
 $("vad-form").addEventListener("submit", e => { e.preventDefault(); runVademecum(); });
 $("tab-vademecum").addEventListener("click", e => {
+  const x0 = e.target.closest("[data-vad-mx]"); if (x0) { const g = MXR[+x0.dataset.vadMx]; if (g) openFichaMX(g); return; }
+  const fda = e.target.closest("[data-vad-fda]"); if (fda) { if (!$("vad-extra")) $("vad-ficha").innerHTML = ""; openFDA(fda.dataset.vadFda); return; }
+  const eu = e.target.closest("[data-vad-eu]"); if (eu) { if (!$("vad-extra")) $("vad-ficha").innerHTML = ""; openEU(eu.dataset.vadEu); return; }
   const g = e.target.closest("[data-vad-g]"); if (g) { const x = VAD.groups[+g.dataset.vadG]; if (x) openFicha(x.rep, x); return; }
   const n = e.target.closest("[data-vad-n]"); if (n) { const grp = VAD.groups.find(x => x.items.some(i => i.nregistro === n.dataset.vadN)); const m = grp?.items.find(i => i.nregistro === n.dataset.vadN); if (m) openFicha(m, grp); }
 });

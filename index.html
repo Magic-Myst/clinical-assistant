@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%232f5bd3'/><path d='M42 20h16v22h22v16H58v22H42V58H20V42h22z' fill='%23fbfcfe'/></svg>">
   <link rel="preload" href="fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/familjen-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/styles.css?v=3.18">
+  <link rel="stylesheet" href="css/styles.css?v=3.19">
 </head>
 <body>
   <header class="bar">
@@ -213,24 +213,22 @@
     <section id="tab-vademecum" class="panel" role="tabpanel" aria-labelledby="t-vademecum" hidden>
       <div class="panel-head">
         <h1>Vademécum</h1>
-        <p class="lead">Busque por nombre comercial, por sal o por la enfermedad que se quiere tratar. Se muestra la ficha técnica oficial completa, en español: indicaciones, dosis, contraindicaciones, advertencias, interacciones, embarazo y efectos adversos.</p>
+        <p class="lead">Busque por nombre genérico, por marca o por la enfermedad que se quiere tratar. La ficha principal es la del Compendio Nacional de Insumos para la Salud de México: indicaciones, dosis, contraindicaciones, interacciones, efectos adversos y riesgo en el embarazo. Como consulta adicional están la ficha de la FDA (EE. UU.) y la ficha técnica europea.</p>
       </div>
       <form id="vad-form" class="search-form">
-        <label class="visually-hidden" for="vad-q">Medicamento, sal o enfermedad</label>
-        <input id="vad-q" name="q" type="text" placeholder="Por ejemplo: Jardiance, empagliflozina o insuficiencia cardiaca" autocomplete="off">
+        <label class="visually-hidden" for="vad-q">Medicamento o enfermedad</label>
+        <input id="vad-q" name="q" type="text" placeholder="Por ejemplo: metformina, Jardiance o insuficiencia cardiaca" autocomplete="off">
         <button class="btn btn-primary" id="vad-btn" type="submit">Buscar</button>
       </form>
       <div class="filters">
         <label>Buscar por
           <select id="vad-modo" name="modo">
-            <option value="auto" selected>Nombre comercial o sal</option>
-            <option value="nombre">Solo nombre comercial</option>
-            <option value="sal">Solo sal (principio activo)</option>
+            <option value="auto" selected>Nombre genérico o marca</option>
             <option value="indicacion">Indicación (enfermedad a tratar)</option>
           </select>
         </label>
       </div>
-      <p class="hint">Fuente: fichas técnicas autorizadas de la Agencia Española de Medicamentos (CIMA), el único registro oficial gratuito en español que ofrece la ficha completa. Las marcas y presentaciones de México pueden ser otras y algunas indicaciones pueden diferir de la IPP de COFEPRIS. Consulte la vigencia en México en el <a href="https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/default.aspx" target="_blank" rel="noopener">Visor de Registros Sanitarios de COFEPRIS</a>.</p>
+      <p class="hint" id="vad-fuente">Fuente: Compendio Nacional de Insumos para la Salud del Consejo de Salubridad General, publicado en el Diario Oficial de la Federación. Se revisa cada semana y se actualiza solo cuando el DOF publica cambios. Para comprobar marcas y registros vigentes: <a href="https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/" target="_blank" rel="noopener">Visor de Registros de COFEPRIS</a>.</p>
       <div id="vad-estado" class="notice" role="status" aria-live="polite" hidden></div>
       <div id="vad-resultados"></div>
       <div id="vad-ficha"></div>
@@ -322,11 +320,11 @@
   <footer class="foot">
     <div class="container">
       <p><strong>Borrador de apoyo a la decisión clínica.</strong> No es un diagnóstico ni una prescripción y no sustituye el juicio del médico tratante. Verifique dosis y umbrales en la guía o la información para prescribir vigente.</p>
-      <p class="ver">Versión 3.18</p>
+      <p class="ver">Versión 3.19</p>
     </div>
   </footer>
 
   <noscript><p class="container">Esta herramienta necesita JavaScript activado.</p></noscript>
-  <script type="module" src="js/app.js?v=3.18"></script>
+  <script type="module" src="js/app.js?v=3.19"></script>
 </body>
 </html>

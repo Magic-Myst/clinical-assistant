@@ -957,3 +957,28 @@ console.log("Versión 3.18 (Vademécum)");
     assert.equal((await worker.fetch(req("/api/proxy?url=" + encodeURIComponent("https://cima.aemps.es/cima/rest/medicamentos?nombre=x")), env)).status, 200);
   });
 }
+
+console.log("Versión 3.19 (Vademécum de México)");
+{
+  const V = await import("../js/vademecum.js");
+  const meds = [
+    { nombre: "METFORMINA", grupo: "Grupo 5: Endocrinología y Metabolismo", indicaciones: "Diabetes mellitus tipo 2.", claves: ["010.000.5165.00"] },
+    { nombre: "ALOGLIPTINA / METFORMINA", grupo: "Grupo 5", indicaciones: "Tratamiento complementario ... en adultos con diabetes mellitus tipo 2", claves: [] },
+    { nombre: "DAPAGLIFLOZINA", grupo: "Grupo 5", indicaciones: "Tratamiento de insuficiencia cardíaca con fracción de eyección reducida.", claves: [] },
+    { nombre: "PREDNISONA", grupo: "Grupo 5", indicaciones: "x", claves: [] }, { nombre: "PREDNISONA", grupo: "Grupo 12", indicaciones: "y", claves: [] },
+  ];
+  const mx = V.createMexico(async u => /meta/.test(u) ? { generado: "2026-12-03T10:00Z", revisado_hasta: "2026-12-03" } : meds);
+  await t("Compendio: busca por sal (sin acentos, primero el nombre exacto) y une el mismo fármaco de varios grupos", async () => {
+    const a = await mx.search("metformina"); assert.equal(a[0][0].nombre, "METFORMINA"); assert.equal(a.length, 2);
+    const p = await mx.search("prednisona"); assert.equal(p.length, 1); assert.equal(p[0].length, 2);
+    assert.equal((await mx.search("metformin")).length, 2); // la raíz en inglés (de una marca de EE. UU.) también encuentra la sal
+  });
+  await t("Compendio: busca por indicación con todas las palabras y sin acentos", async () => {
+    const r = await mx.search("insuficiencia cardiaca", "indicacion"); assert.equal(r.length, 1); assert.equal(r[0][0].nombre, "DAPAGLIFLOZINA");
+    assert.equal((await mx.search("diabetes tipo 2", "indicacion")).length, 2);
+  });
+  const D = await import("../js/dict.js");
+  await t("Nombres en inglés para la ficha de la FDA", () => {
+    assert.equal(D.drugNamesEN("METFORMINA")[0], "metformin"); assert.equal(D.drugNamesEN("ÁCIDO ACETILSALICÍLICO")[0], "aspirin"); assert.equal(D.drugNamesEN("Insulina degludec")[0], "insulin degludec");
+  });
+}

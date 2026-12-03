@@ -55,7 +55,7 @@ const PHRASES = {
 };
 
 const DRUGS = {
-  metformina: "metformin", insulina: "insulin", aspirina: "aspirin", heparina: "heparin", warfarina: "warfarin",
+  metformina: "metformin", insulina: "insulin", aspirina: "aspirin", "acido acetilsalicilico": "aspirin", paracetamol: "acetaminophen", metamizol: "metamizole", heparina: "heparin", warfarina: "warfarin",
   digoxina: "digoxin", vitamina: "vitamin", levotiroxina: "levothyroxine", estatinas: "statins", estatina: "statin",
   sulfonilureas: "sulfonylurea compounds", glibenclamida: "glyburide", tiazolidinedionas: "thiazolidinediones",
   ezetimiba: "ezetimibe", colchicina: "colchicine", alopurinol: "allopurinol", febuxostat: "febuxostat",
@@ -76,6 +76,14 @@ const STOP = new Set(("de del la las el los y o en con sin para por que se su su
 
 const strip = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
+// Nombre genérico en inglés para buscar la ficha de la FDA: diccionario, reglas de terminación y variantes.
+export function drugNamesEN(nombre) {
+  const full = strip(String(nombre || "")).replace(/[^a-z /]/g, " ").replace(/\s+/g, " ").trim();
+  const ws = full.split(/[ /]+/).filter(x => x.length > 2 && !/^(de|con|y|sodico|sodica|potasico|clorhidrato|acido)$/.test(x));
+  const word = x => DRUGS[x] || drugGuess(x) || x.replace(/ina$/, "in").replace(/ona$/, "one").replace(/ol$/, "ol");
+  const first = ws[0] || "";
+  return [...new Set([DRUGS[full], ws.map(word).join(" "), drugGuess(first), first.replace(/ina$/, "in"), first.replace(/ina$/, "ine"), first.replace(/a$/, "")].filter(x => x && x.length >= 4))];
+}
 function drugGuess(w) {
   if (DRUGS[w]) return DRUGS[w];
   if (w.length < 7) return null;

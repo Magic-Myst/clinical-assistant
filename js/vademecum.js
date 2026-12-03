@@ -1,10 +1,13 @@
-// Vademécum: fichas técnicas oficiales en español de CIMA (Agencia Española de Medicamentos, AEMPS), sin IA.
+// Vademécum, sin IA. Fuente principal: Compendio Nacional de Insumos para la Salud (Consejo de Salubridad General,
+// publicado en el DOF), convertido y actualizado cada semana por la tarea de GitHub (data/cnis.json). Respaldos: ficha
+// de la FDA (EE. UU., en inglés) y ficha técnica europea de CIMA (AEMPS, España).
+// --- Ficha europea (CIMA): ---
 // Búsqueda por nombre comercial, por sal (principio activo) o por indicación (texto de la sección 4.1 de la ficha).
 // Todo es código: lo que se muestra es el texto oficial de la ficha, no un resumen de un modelo.
 export const CIMA = "https://cima.aemps.es/cima/rest/";
 export const CIMA_WEB = nreg => `https://cima.aemps.es/cima/publico/detalle.html?nregistro=${encodeURIComponent(nreg)}`;
 export const CIMA_FT_HTML = nreg => `https://cima.aemps.es/cima/dochtml/ft/${encodeURIComponent(nreg)}/FichaTecnica.html`;
-export const COFEPRIS_VISOR = "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/default.aspx";
+export const COFEPRIS_VISOR = "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/";
 
 // Secciones clínicas de la ficha técnica (formato europeo QRD), en el orden en que se muestran.
 export const SECTIONS = [
@@ -114,4 +117,35 @@ export function findDrugNames(text, known = []) {
   for (const k of known) { if (!k || k.length < 4) continue; const re = new RegExp(`(?<!\\p{L})${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "iu"); const m = t.match(re); if (m && !found.has(norm(k))) found.set(norm(k), m[0]); }
   for (const m of t.matchAll(INN_STEMS)) if (!found.has(norm(m[1]))) found.set(norm(m[1]), m[1]);
   return [...found.values()];
+}
+
+
+// ---------- México: Compendio Nacional de Insumos para la Salud (CNIS) ----------
+export const fold = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+export const EMBARAZO = { A: "A: estudios controlados no muestran riesgo", B: "B: sin evidencia de riesgo en humanos", C: "C: no se puede descartar riesgo; usar si el beneficio lo justifica",
+  D: "D: evidencia de riesgo fetal; solo si el beneficio supera el riesgo", X: "X: contraindicado en el embarazo" };
+export function createMexico(fetchJSON) {
+  let DATA = null, META = null;
+  async function load() {
+    if (DATA) return { meds: DATA, meta: META };
+    const meta = await fetchJSON("data/cnis-meta.json").catch(() => null); // sin caché: dice si hubo actualización
+    const m = await fetchJSON("data/cnis.json", meta?.generado || "0");    // con caché hasta la siguiente actualización
+    DATA = (m || []).map((x, i) => ({ ...x, _i: i, _n: fold(x.nombre), _ind: fold(x.indicaciones) })); META = meta;
+    return { meds: DATA, meta: META };
+  }
+  // Busca por nombre genérico (sal) o por indicación. Une las entradas con el mismo nombre (aparece en varios grupos).
+  async function search(q, mode = "auto") {
+    const { meds } = await load(); const f = fold(q); if (f.length < 3) return [];
+    const words = f.split(" ").filter(w => w.length > 2);
+    let hits;
+    if (mode === "indicacion") hits = meds.filter(m => words.every(w => m._ind.includes(w)));
+    else {
+      hits = meds.filter(m => m._n.includes(f) || words.every(w => m._n.includes(w)));
+      hits.sort((a, b) => (b._n.startsWith(f) - a._n.startsWith(f)) || (a._n.split(/[ /]/).length - b._n.split(/[ /]/).length) || a._n.localeCompare(b._n));
+    }
+    const byName = new Map();
+    for (const m of hits) { const k = m._n; if (!byName.has(k)) byName.set(k, []); byName.get(k).push(m); }
+    return [...byName.values()].sort((a, b) => a.every(x => x.excluido) - b.every(x => x.excluido)).slice(0, 60); // excluidos al final
+  }
+  return { load, search, meta: () => META };
 }

@@ -1,4 +1,4 @@
-import { journalTier, TOP_JOURNALS_FILTER } from "./scholar.js?v=3.18";
+import { journalTier, TOP_JOURNALS_FILTER } from "./scholar.js?v=3.19";
 // Búsqueda en vivo: PubMed (E-utilities), ClinicalTrials.gov (API v2) y Europe PMC (preprints).
 // Este módulo no usa IA. Recibe una función getText(url) para poder pasar por el Worker
 // y un parseXML(texto) (DOMParser en el navegador) para leer las respuestas de PubMed.
@@ -248,6 +248,14 @@ export function createSources({ getText, parseXML }) {
 
   // ---------- Fichas técnicas oficiales (openFDA, etiquetas de EE. UU.) ----------
   const clip = (arr, n) => (Array.isArray(arr) ? arr.join(" ") : String(arr || "")).replace(/\s+/g, " ").trim().slice(0, n);
+  // Marca de EE. UU. → nombre genérico (para encontrar la sal en el Compendio mexicano).
+  async function fdaBrandGeneric(brand) {
+    const b = String(brand || "").toLowerCase().replace(/[^a-z0-9 -]/g, "").trim(); if (b.length < 3) return [];
+    try {
+      const j = JSON.parse(await getText(`https://api.fda.gov/drug/label.json?search=openfda.brand_name:%22${encodeURIComponent(b)}%22&limit=3`, "fda"));
+      return [...new Set((j.results || []).flatMap(r => r.openfda?.generic_name || []).map(x => x.toLowerCase()))];
+    } catch { return []; }
+  }
   async function fetchLabel(generic) {
     const g = String(generic || "").toLowerCase().replace(/[^a-z0-9 -]/g, "").trim();
     if (!g) return null;
@@ -256,7 +264,9 @@ export function createSources({ getText, parseXML }) {
       const j = JSON.parse(await getText(url, "fda"));
       const r = j.results?.[0]; if (!r) return null;
       return {
-        generic: g, interactions: clip(r.drug_interactions, 20000), contraindications: clip(r.contraindications, 1200),
+        generic: g, brand: (r.openfda?.brand_name || []).slice(0, 3).join(", "), indications: clip(r.indications_and_usage, 3000), adverse: clip(r.adverse_reactions, 3000),
+        warnings: clip(r.warnings_and_cautions || r.warnings, 3000), pregnancy: clip(r.pregnancy || r.use_in_specific_populations, 2000), dosageFull: clip(r.dosage_and_administration, 5000),
+        interactions: clip(r.drug_interactions, 20000), contraindications: clip(r.contraindications, 1200),
         dosage: clip(r.dosage_and_administration, 1500), boxed: clip(r.boxed_warning, 800), renal: /renal|eGFR|creatinine clearance/i.test(clip(r.dosage_and_administration, 6000)),
         effective: r.effective_time || "", url: `https://dailymed.nlm.nih.gov/dailymed/search.cfm?labeltype=all&query=${encodeURIComponent(g)}`,
       };
@@ -352,7 +362,7 @@ export function createSources({ getText, parseXML }) {
     } catch { return null; }
   }
 
-  return { searchPubmed, searchTrials, searchPreprints, fetchLabel, toHPO, monarchCandidates, searchEPMC, medlinePlus, findArticle, fetchArticles, similar, fullText };
+  return { searchPubmed, searchTrials, searchPreprints, fetchLabel, fdaBrandGeneric, toHPO, monarchCandidates, searchEPMC, medlinePlus, findArticle, fetchArticles, similar, fullText };
 }
 
 // Interacciones encontradas en el texto de las fichas oficiales (★★★): para cada par, ¿la ficha de A menciona a B o su clase?
