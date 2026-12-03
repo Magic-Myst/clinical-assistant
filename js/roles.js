@@ -6,8 +6,9 @@ export const ROLE_IDS = ["seguridad", "farmacologia", "evidencia", "diagnostico"
 export const TASKS = ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"];
 
 // Suposición inicial (antes del examen): lo que exige más conocimiento médico, a los modelos más grandes.
-// verify = Qwen 3.8; council_b = Gemini Flash-Lite; council_c = GLM 4.7; council_d = Mistral Small; council_e = Nemotron/Llama 3.3; council_f = Llama 4 Scout.
-export const DEFAULT_ASSIGN = { farmacologia: "council_b", seguridad: "verify", evidencia: "council_c", diagnostico: "council_e", decision: "council_d", integridad: "council_f" };
+// verify = Qwen 3.8 (Groq); council_b = Gemini Flash-Lite; council_c = GPT-OSS 120B; council_d = DeepSeek (NVIDIA); council_e = Kimi K2 (NVIDIA); council_f = Qwen 3.8 (Cloudflare).
+// Primer examen (3 dic 2026): Qwen el mejor en todo y Gemini el más preciso en farmacología.
+export const DEFAULT_ASSIGN = { seguridad: "verify", farmacologia: "council_b", diagnostico: "council_d", evidencia: "council_c", decision: "council_e", integridad: "council_f" };
 
 // Tema de cada tipo de observación.
 export function catOf(tipo = "") {
@@ -23,12 +24,16 @@ const KEY_ASSIGN = "ac-roles", KEY_REP = "ac-reputacion", KEY_EXAM = "ac-examen"
 const read = (store, k, d) => { try { const v = JSON.parse(store.getItem(k) || "null"); return v ?? d; } catch { return d; } };
 const write = (store, k, v) => { try { store.setItem(k, JSON.stringify(v)); } catch { /* almacenamiento lleno o bloqueado */ } };
 
+// Versión del consejo: en la 2 cambiaron los modelos de council_c a council_f (Worker 1.21). Las asignaciones y los
+// resultados del examen de esas tareas ya no aplican; los de verify (Qwen) y council_b (Gemini) se conservan.
+export const COUNCIL_V = 2;
+const SAME_SINCE_V1 = ["verify", "council_b"];
 export function getAssign(store) {
   const a = read(store, KEY_ASSIGN, null);
-  if (a && ROLE_IDS.every(r => TASKS.includes(a.map?.[r]))) return a;
+  if (a && a.v === COUNCIL_V && ROLE_IDS.every(r => TASKS.includes(a.map?.[r]))) return a;
   return { map: { ...DEFAULT_ASSIGN }, source: "suposicion" };
 }
-export const setAssign = (store, map, source, extra = {}) => write(store, KEY_ASSIGN, { map, source, date: new Date().toISOString().slice(0, 10), ...extra });
+export const setAssign = (store, map, source, extra = {}) => write(store, KEY_ASSIGN, { v: COUNCIL_V, map, source, date: new Date().toISOString().slice(0, 10), ...extra });
 export const resetAssign = store => { try { store.removeItem(KEY_ASSIGN); } catch { /* nada */ } };
 
 // Reputación por modelo y tema: aciertos y errores ponderados. Puntaje = (aciertos+1)/(aciertos+errores+2).
@@ -57,8 +62,13 @@ export const repReset = store => { try { store.removeItem(KEY_REP); } catch { /*
 export const repExamGet = store => read(store, KEY_EXREP, {});
 
 // Examen guardado (para continuar donde se quedó).
-export const examGet = store => read(store, KEY_EXAM, { results: {} });
-export const examSet = (store, v) => write(store, KEY_EXAM, v);
+export function examGet(store) {
+  const e = read(store, KEY_EXAM, { results: {} });
+  if (e.v === COUNCIL_V) return e;
+  const kept = Object.fromEntries(Object.entries(e.results || {}).filter(([t]) => SAME_SINCE_V1.includes(t)));
+  return { v: COUNCIL_V, results: kept };
+}
+export const examSet = (store, v) => write(store, KEY_EXAM, { ...v, v: COUNCIL_V });
 export const examReset = store => { try { store.removeItem(KEY_EXAM); } catch { /* nada */ } };
 
 // Peso de cada función: un error de seguridad o de fármacos daña más; esas funciones van primero a los mejores.

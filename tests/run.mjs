@@ -19,7 +19,7 @@ import { parseJSONLoose } from "../js/ai.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor, parsePubmedXML } from "../js/sources.js";
-import worker, { parseWait, _resetFreeCache, _resetGhCache, _resetDead } from "../worker/worker.js";
+import worker, { _resetNvCache, parseWait, _resetFreeCache, _resetGhCache, _resetDead } from "../worker/worker.js";
 import { joinContinuation } from "../js/ai.js";
 import { renalCheck, refutedCiteClaim, removesClinicalContent, applyCalibration, bandOf } from "../js/verify.js";
 import * as P from "../js/prompts.js";
@@ -185,14 +185,14 @@ await t("Tareas: el revisor usa otro modelo que el redactor", async () => {
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: b }), env)).json();
   assert.equal(j.task, "verify"); assert.notEqual(models[0], "openai/gpt-oss-120b"); assert.equal(j.content, "{}");
 });
-await t("Gemini revisa con su clave; Mistral (Workers AI) revisa sin clave extra", async () => {
+await t("Gemini revisa con su clave; sin clave de NVIDIA, DeepSeek cede a GLM de Workers AI", async () => {
   const urls = []; globalThis.fetch = async u => { urls.push(u); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
   const used = []; const AI = { run: async m => { used.push(m); return { response: "{}" }; } };
   const e2 = { ...env, GEMINI_API_KEY: "G", AI };
   const b = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", messages: [{ role: "user", content: "u" }] }) }), e2)).json();
   assert.match(urls[0], /generativelanguage/); assert.equal(b.provider, "gemini");
   const d = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_d", messages: [{ role: "user", content: "u" }] }) }), e2)).json();
-  assert.equal(d.provider, "cloudflare"); assert.match(used[0], /mistral/);
+  assert.equal(d.provider, "cloudflare"); assert.match(used[0], /glm/);
   const h = await (await worker.fetch(req("/api/health"), e2)).json(); assert.ok(h.tasks.council_e.length && h.tasks.council_b[0].startsWith("gemini"));
 });
 await t("IA de Cloudflare: respaldo sin clave cuando lo demás se satura", async () => {
@@ -314,16 +314,28 @@ await t("Frases «» y cifras deben estar en el resumen del artículo", () => {
 
 
 console.log("Versión 1.7 (consejo)");
-await t("El Worker tiene seis revisores de familias distintas entre sí y distintas al redactor", async () => {
-  globalThis.fetch = async (u, o) => new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "{}" } }] }), { status: 200 });
+const NVLIST = { data: [{ id: "deepseek-ai/deepseek-v3.2" }, { id: "moonshotai/kimi-k2-instruct" }, { id: "z-ai/glm-4.7" }, { id: "nvidia/nv-embedqa-e5-v5" }] };
+await t("El consejo: cinco modelos fuertes distintos; Qwen ocupa dos funciones; ninguno de relleno", async () => {
+  _resetNvCache();
+  globalThis.fetch = async (u, o) => String(u).includes("nvidia.com/v1/models") ? new Response(JSON.stringify(NVLIST), { status: 200 })
+    : new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "{}" } }] }), { status: 200 });
   const AI = { run: async () => ({ response: "{}" }) };
   const models = [];
   for (const task of ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"]) {
-    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G", AI })).json();
+    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G", NVIDIA_API_KEY: "N", AI })).json();
     assert.equal(j.task, task); models.push(j.model);
   }
-  const fam = m => (String(m).match(/qwen|gemini|deepseek|kimi|nemotron|gpt-oss-20b/) || [m])[0];
-  assert.equal(new Set(models.map(fam)).size, 6, models.join()); assert.ok(!models.includes("openai/gpt-oss-120b"));
+  const fam = m => (String(m).match(/qwen|gemini|gpt-oss-120b|deepseek|kimi/) || [m])[0];
+  assert.deepEqual(models.map(fam), ["qwen", "gemini", "gpt-oss-120b", "deepseek", "kimi", "qwen"], models.join());
+  const h = await (await worker.fetch(req("/api/health"), { ...env, GEMINI_API_KEY: "G", NVIDIA_API_KEY: "N", AI })).json();
+  for (const k of ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"]) assert.ok(!h.tasks[k].some(m => /openrouter|:free|nemotron|mistral|scout|gpt-oss-20b/.test(m)), k + ": " + h.tasks[k].join());
+  assert.match(h.nvidia, /3 modelos/); // el modelo de embeddings no cuenta
+});
+await t("El revisor no puede ser el redactor aunque venga de otro proveedor", async () => {
+  const sent = []; globalThis.fetch = async (u, o) => { sent.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
+  const used = []; const AI = { run: async m => { used.push(m); return { response: "{}" }; } };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", avoid: "openai/gpt-oss-120b", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI })).json();
+  assert.notEqual(j.status, 200); assert.equal(used.length, 0); assert.ok(!sent.includes("openai/gpt-oss-120b"));
 });
 await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () => {
   globalThis.fetch = async (u, o) => new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "ok" } }] }), { status: 200 });
@@ -333,13 +345,13 @@ await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () =
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env2)).json();
   assert.equal(j.model, "mistral-small-latest");
 });
-await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", async () => {
-  _resetFreeCache(); let n = 0;
+await t("Si el modelo de NVIDIA no responde, el consejo pasa al respaldo fuerte", async () => {
+  _resetNvCache(); let n = 0; const sent = [];
   globalThis.fetch = async (u, o) => {
-    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [{ id: "nvidia/nemotron-a:free", pricing: { prompt: "0", completion: "0" } }, { id: "baidu/ernie-b:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
-    n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
-  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env)).json();
-  assert.equal(j.content, "ok"); assert.equal(n, 2);
+    if (String(u).includes("nvidia.com/v1/models")) return new Response(JSON.stringify(NVLIST), { status: 200 });
+    n++; sent.push(JSON.parse(o.body).model); return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), { ...env, NVIDIA_API_KEY: "N" })).json();
+  assert.equal(j.content, "ok"); assert.deepEqual(sent, ["moonshotai/kimi-k2-instruct", "z-ai/glm-4.7"]);
 });
 console.log("Versión 1.9");
 await t("HPO: toma el nombre aunque la respuesta traiga id y nombre", async () => {
@@ -354,7 +366,7 @@ await t("Monarch: prueba las dos formas de la dirección", async () => {
 });
 
 console.log("Versión 2.1");
-await t("Worker: elige solo modelos que hoy son gratis en OpenRouter, por familia", async () => {
+await t("Worker: el consejo ya no usa modelos gratuitos al azar de OpenRouter", async () => {
   const sent = []; _resetFreeCache();
   globalThis.fetch = async (u, o) => {
     if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [
@@ -364,8 +376,8 @@ await t("Worker: elige solo modelos que hoy son gratis en OpenRouter, por famili
     sent.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 });
   };
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: "u" }] }) }), env)).json();
-  assert.match(sent[0], /:free$/); assert.notEqual(sent[0], "deepseek/deepseek-chat-v3"); // solo modelos gratuitos
-  const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(h.tasks.council_c.some(x => /glm-5-air:free/.test(x))); assert.ok(!Object.values(h.tasks).flat().some(x => /chat-v3\)/.test(x)));
+  assert.ok(!sent.some(m => /:free$|deepseek-chat-v3/.test(m)), sent.join()); // el revisor es GPT-OSS 120B, no uno al azar
+  const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(!h.tasks.council_c.some(x => /openrouter/.test(x)));
 });
 await t("Worker: Workers AI entrega texto en cualquiera de sus formatos y sin el razonamiento <think>", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 429 });
@@ -403,33 +415,13 @@ await t("GRADE: revisión sistemática sin ensayos aleatorizados parte de baja",
   assert.equal(gradeAssess({ level: "ma", title: "Systematic review", abstract: "Twenty-one RCTs were included" }).start, 4);
 });
 
-await t("Worker: sin modelo gratuito de la familia, el revisor toma otra familia distinta", async () => {
-  _resetFreeCache();
-  globalThis.fetch = async u => String(u).includes("/api/v1/models") ? new Response(JSON.stringify({ data: [
-    { id: "qwen/qwen-x:free", pricing: { prompt: "0", completion: "0" } }, { id: "nvidia/nemotron-y:free", pricing: { prompt: "0", completion: "0" } },
-    { id: "cohere/command-z:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 }) : new Response("{}", { status: 500 });
-  const h = await (await worker.fetch(req("/api/health"), env)).json();
-  assert.match(h.tasks.council_e[0], /nemotron-y:free/); assert.match(h.tasks.council_d[0], /command-z:free/); assert.equal(h.openrouter_free_ids.length, 3);
-});
-await t("Worker: descarta modelos de música, diminutos y prefiere los grandes (lista real de hoy)", async () => {
-  _resetFreeCache();
-  const real = ["google/lyria-3-pro-preview", "google/lyria-3-clip-preview", "baidu/ernie-5.5-flash-preview:free", "scaledown/toolcall:free", "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3.5-lightning:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "liquid/lfm-3-1.7b:free", "recursive/flint-v1.0:free", "google/gemma-4-26b-a4b-it:free",
-    "google/gemma-4-31b-it:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
-  globalThis.fetch = async u => String(u).includes("/api/v1/models") ? new Response(JSON.stringify({ data: real.map(id => ({ id, pricing: { prompt: "0", completion: "0" } })) }), { status: 200 }) : new Response("{}", { status: 500 });
-  const h = await (await worker.fetch(req("/api/health"), env)).json();
-  assert.ok(!h.openrouter_free_ids.some(x => /lyria|toolcall|lfm|flint|nano/.test(x)), h.openrouter_free_ids.join());
-  assert.equal(h.openrouter_free_ids[0], "nvidia/nemotron-3-ultra-550b-a55b:free");
-  assert.match(h.tasks.council_e[0], /nemotron-3-ultra/); assert.ok(!/lyria/.test(h.tasks.council_d[0]) && !/nemotron-3-ultra/.test(h.tasks.council_d[0]), h.tasks.council_d[0]);
-  assert.ok(h.tasks.council_b.some(x => /gemma-4-31b/.test(x)));
-});
 
-await t("Worker: GLM en Workers AI revisa con el texto completo (ya no hay versión corta por GitHub)", async () => {
+await t("Worker: sin NVIDIA, GLM de Workers AI revisa con el texto completo", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 500 });
   const used = []; const AI = { run: async (m, i) => { used.push([m, i.max_tokens]); return { response: "{}" }; } };
   const h = await (await worker.fetch(req("/api/health"), { ...env, AI })).json();
-  assert.match(h.tasks.council_c[0], /glm-4\.7/); assert.deepEqual(h.compact_tasks, []);
-  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", max_tokens: 1500, messages: [{ role: "user", content: "x".repeat(40000) }] }) }), { ...env, AI })).json();
+  assert.match(h.tasks.council_d[0], /glm-4\.7/); assert.deepEqual(h.compact_tasks, []);
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_d", max_tokens: 1500, messages: [{ role: "user", content: "x".repeat(40000) }] }) }), { ...env, AI })).json();
   assert.equal(j.content, "{}"); assert.match(used[0][0], /glm/);
 });
 await t("Worker: sin token de GitHub, el revisor 3 cae a la IA de Cloudflare", async () => {
@@ -617,16 +609,16 @@ await t("Candado de dosis: marca dosis y metas nuevas, respeta las del caso", ()
 console.log("Versión 3.7");
 await t("Worker: un modelo retirado de Cloudflare se salta solo y no se vuelve a intentar", async () => {
   _resetDead(); globalThis.fetch = async () => new Response("{}", { status: 429 });
-  const tried = []; const AI = { run: async m => { tried.push(m); if (/llama-4-scout/.test(m)) throw new Error("5028: " + m + " was deprecated on 2026-11-20"); return { response: "{}" }; } };
-  const call = async () => (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI })).json();
-  const a = await call(); assert.equal(a.content, "{}"); assert.match(a.fallbacks[0], /deprecated/);
-  tried.length = 0; const b = await call(); assert.ok(!tried.some(m => /llama-4-scout/.test(m)), tried.join()); assert.equal(b.content, "{}");
+  const tried = []; const AI = { run: async m => { tried.push(m); if (/gpt-oss-120b/.test(m)) throw new Error("5028: " + m + " was deprecated on 2026-11-20"); return { response: "{}" }; } };
+  const call = async () => (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "x" }] }) }), { ...env, AI })).json();
+  const a = await call(); assert.equal(a.content, "{}"); assert.ok(a.fallbacks.some(f => /deprecated/.test(f)), a.fallbacks.join());
+  tried.length = 0; const b = await call(); assert.ok(!tried.some(m => /gpt-oss-120b/.test(m)), tried.join()); assert.equal(b.content, "{}");
   _resetDead();
 });
 await t("Worker: la prueba de modelos dice cuáles responden", async () => {
   _resetDead(); const AI = { run: async m => { if (/glm-4\.7/.test(m)) throw new Error("5035: Model is not available"); return { response: "OK" }; } };
   const h = await (await worker.fetch(req("/api/health?probe=1"), { ...env, AI })).json();
-  assert.equal(h.version, "1.20"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
+  assert.equal(h.version, "1.21"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
   _resetDead();
 });
 await t("Continuación: si el modelo reinicia la tabla, no se duplica", () => {
@@ -842,3 +834,22 @@ console.log(`\n${pass} correctas, ${fail} fallidas`);
 if (fail) process.exit(1);
 console.log("\n=== Validación independiente de calculadoras ===");
 await import("./calc_reference.mjs");
+
+console.log("Versión 3.14 (consejo fuerte)");
+{
+  const R = await import("../js/roles.js");
+  const mem = new Map(); const store = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) };
+  await t("Consejo v2: el examen viejo de modelos que cambiaron se descarta; Qwen y Gemini se conservan", () => {
+    store.setItem("ac-examen", JSON.stringify({ results: { verify: { model: "qwen" }, council_b: { model: "gemini" }, council_d: { model: "mistral" } } }));
+    const e = R.examGet(store); assert.deepEqual(Object.keys(e.results).sort(), ["council_b", "verify"]); assert.equal(e.v, R.COUNCIL_V);
+  });
+  await t("Consejo v2: una asignación anterior no se usa; la nueva sí", () => {
+    store.setItem("ac-roles", JSON.stringify({ map: { ...R.DEFAULT_ASSIGN, farmacologia: "council_d" }, source: "examen" }));
+    assert.equal(R.getAssign(store).map.farmacologia, R.DEFAULT_ASSIGN.farmacologia);
+    R.setAssign(store, { ...R.DEFAULT_ASSIGN, farmacologia: "council_c" }, "examen"); assert.equal(R.getAssign(store).map.farmacologia, "council_c");
+  });
+  await t("Seguridad y farmacología quedan en los dos mejores del primer examen", () => {
+    assert.equal(R.DEFAULT_ASSIGN.seguridad, "verify"); assert.equal(R.DEFAULT_ASSIGN.farmacologia, "council_b");
+    assert.equal(new Set(Object.values(R.DEFAULT_ASSIGN)).size, 6);
+  });
+}

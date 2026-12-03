@@ -25,6 +25,10 @@ const GROQ = "https://api.groq.com/openai/v1/chat/completions";
 const OR = "https://openrouter.ai/api/v1/chat/completions";
 const GEM = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const MIS = "https://api.mistral.ai/v1/chat/completions";
+// NVIDIA (build.nvidia.com): modelos abiertos grandes gratis con una clave de desarrollador (sin tarjeta).
+const NV = "https://integrate.api.nvidia.com/v1/chat/completions";
+// "nv:patrón" = el primer modelo del catálogo de NVIDIA cuyo nombre coincida (catálogo consultado cada 6 h).
+const nvp = pattern => ({ name: "nvidia", url: NV, key: "NVIDIA_API_KEY", model: "nv:" + pattern, extra: {}, timeoutMs: 90000 });
 const groq = (model, extra = {}) => ({ name: "groq", url: GROQ, key: "GROQ_API_KEY", model, extra });
 const or = model => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model, extra: model === "openrouter/free" ? { reasoning: { effort: "low", max_tokens: 1500 } } : {}, minTokens: model === "openrouter/free" ? 6000 : 0 });
 const gmp = pattern => ({ name: "gemini", url: GEM, key: "GEMINI_API_KEY", model: "gm:" + pattern, extra: {} });
@@ -42,21 +46,22 @@ const ghp = (pattern, opts = {}) => ({ name: "github", url: GHM, key: "GITHUB_MO
 const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "free:" + pattern, extra: { reasoning: { effort: "low", max_tokens: 1500 } }, minTokens: 6000 });
 const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
 const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const CF = { // Workers AI: solo los modelos que respondieron en la prueba real del 2 de dic de 2026 (DeepSeek, Kimi y Nemotron se retiraron el 20 de nov).
+const CF = { // Workers AI: modelos que respondieron en la prueba real (DeepSeek, Kimi y Nemotron se retiraron de Cloudflare el 20 de nov de 2026).
   gptoss: "@cf/openai/gpt-oss-120b", gptoss20: "@cf/openai/gpt-oss-20b", qwen: "@cf/qwen/qwen3.8-27b", gemma: "@cf/google/gemma-4-26b-a4b-it",
   glm: "@cf/zai-org/glm-4.7-flash", mistral: "@cf/mistralai/mistral-small-3.1-24b-instruct", scout: "@cf/meta/llama-4-scout-17b-16e-instruct",
 };
 const DEFAULT_PROVIDERS = {
-  // Redactor: Gemini Flash razonando; GPT-OSS 120B en Groq y en Workers AI; luego GLM y los gratuitos.
+  // Redactor: Gemini Flash razonando; GPT-OSS 120B en Groq y en Workers AI; DeepSeek de NVIDIA; luego respaldos.
   main: [{ ...gem("gemini-flash-latest"), extra: { reasoning_effort: "medium" } }, groq("openai/gpt-oss-120b", { reasoning_effort: "medium" }), cf(CF.gptoss),
-    gem("gemini-flash-lite-latest"), cf(CF.glm), orf("qwen3|gpt-oss|glm|nemotron"), or("openrouter/free"), cf(CF_LLAMA)],
-  // Consejo: seis familias distintas, todas con modelos que hoy responden; cada una con respaldo.
-  verify: [groq("qwen/qwen3.8-27b"), cf(CF.qwen), orf("qwen")],                                         // Qwen (Alibaba)
-  council_b: [gem("gemini-flash-lite-latest"), gem("gemini-flash-latest"), cf(CF.gemma), orf("gemma|gemini")], // Google
-  council_c: [cf(CF.glm), orf("glm"), orf("any#1")],                                                   // Zhipu (GLM)
-  council_d: [cf(CF.mistral), orf("mistral"), orf("any#2")],                                           // Mistral
-  council_e: [orf("nemotron"), orf("ernie"), cf(CF_LLAMA)],                                             // NVIDIA Nemotron (OpenRouter) o Baidu; si no, Llama 3.3
-  council_f: [cf(CF.scout), groq("openai/gpt-oss-20b"), cf(CF.gptoss20)],                                // Meta (Llama 4); si no, GPT-OSS 20B
+    nvp("deepseek-v3\\.2|deepseek-v4|deepseek-v3\\.1"), gem("gemini-flash-lite-latest"), cf(CF.glm), cf(CF_LLAMA), or("openrouter/free")],
+  // Consejo: solo modelos fuertes, medidos con el examen de revisores. Sin modelos "gratuitos al azar":
+  // si uno falla, su lugar queda vacío y el aviso de capacidad lo dice (mejor un hueco que una voz que objeta en falso).
+  verify: [groq("qwen/qwen3.8-27b"), cf(CF.qwen)],                                                      // Qwen 3.8 (el mejor del examen)
+  council_b: [gem("gemini-flash-lite-latest"), gem("gemini-flash-latest"), cf(CF.gemma)],               // Google (el más preciso)
+  council_c: [cf(CF.gptoss), groq("openai/gpt-oss-120b")],                                              // OpenAI GPT-OSS 120B
+  council_d: [nvp("deepseek-v3\\.2|deepseek-v4|deepseek-v3\\.1"), nvp("glm-?4\\.7|glm-?5"), cf(CF.glm)], // DeepSeek (NVIDIA); respaldo GLM
+  council_e: [nvp("kimi-k2"), nvp("glm-?4\\.7|glm-?5"), cf(CF.glm)],                                   // Kimi K2 (NVIDIA); respaldo GLM
+  council_f: [cf(CF.qwen), groq("qwen/qwen3.8-27b")],                                                   // Qwen otra vez, con otra función (vota una vez)
   vision_a: [groq("qwen/qwen3.8-27b"), groq("meta-models/muse-spark-open"), or("openrouter/free")],
   vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), or("openrouter/free")],
 };
@@ -133,13 +138,34 @@ async function gmCatalog(env = {}) {
   return GMCAT.ids;
 }
 
+// Catálogo de NVIDIA (requiere la clave). Si no se puede leer, los "nv:" se omiten.
+let NVCAT = { until: 0, ids: [], status: "sin consultar" };
+export const _resetNvCache = () => { NVCAT = { until: 0, ids: [], status: "sin consultar" }; }; // solo para pruebas
+async function nvCatalog(env = {}) {
+  if (!env.NVIDIA_API_KEY) return [];
+  if (Date.now() < NVCAT.until) return NVCAT.ids;
+  NVCAT.until = Date.now() + 5 * 60e3;
+  try {
+    const r = await fetch("https://integrate.api.nvidia.com/v1/models", { headers: { "Authorization": `Bearer ${env.NVIDIA_API_KEY}` } });
+    if (!r.ok) { NVCAT.status = `NVIDIA respondió ${r.status}`; return NVCAT.ids; }
+    const ids = ((await r.json()).data || []).map(m => m.id).filter(id => id && !/embed|rerank|guard|safety|vision|vl\b|-vl-|parse|reward|clip|whisper|tts|asr/i.test(id));
+    if (ids.length) NVCAT = { until: Date.now() + 6 * 3600e3, ids, status: `${ids.length} modelos` };
+  } catch (e) { NVCAT.status = "no se pudo leer el catálogo: " + String(e?.message || e).slice(0, 80); }
+  return NVCAT.ids;
+}
+
 // Familias que ya tienen revisor propio (Groq, Gemini, GitHub): un "free:any" las evita para que el consejo siga siendo diverso.
 const TAKEN = /qwen|gemini|gemma|llama|gpt|openai/i;
 async function resolveFree(list, env) {
-  if (!list.some(p => /^(free|gh|gm):/.test(p.model))) return list;
-  const needFree = list.some(p => p.model.startsWith("free:")), needGh = list.some(p => p.model.startsWith("gh:")), needGm = list.some(p => p.model.startsWith("gm:"));
-  const ids = needFree ? await freeModels(env) : [], gh = needGh ? await ghCatalog(env) : [], gm = needGm ? await gmCatalog(env) : [], used = new Set(), out = [];
+  if (!list.some(p => /^(free|gh|gm|nv):/.test(p.model))) return list;
+  const needFree = list.some(p => p.model.startsWith("free:")), needGh = list.some(p => p.model.startsWith("gh:")), needGm = list.some(p => p.model.startsWith("gm:")), needNv = list.some(p => p.model.startsWith("nv:"));
+  const ids = needFree ? await freeModels(env) : [], gh = needGh ? await ghCatalog(env) : [], gm = needGm ? await gmCatalog(env) : [], nv = needNv ? await nvCatalog(env) : [], used = new Set(), out = [];
   for (const p of list) {
+    if (p.model.startsWith("nv:")) {
+      const re = new RegExp(p.model.slice(3), "i"); const id = nv.find(x => re.test(x) && !used.has(x));
+      if (id) { used.add(id); out.push({ ...p, model: id }); }
+      continue;
+    }
     if (p.model.startsWith("gm:")) {
       const re = new RegExp(p.model.slice(3), "i"); const id = gm.find(x => re.test(x) && !used.has(x));
       if (id) { used.add(id); out.push({ ...p, model: id }); }
@@ -160,6 +186,7 @@ async function resolveFree(list, env) {
   }
   return out;
 }
+const baseModel = m => String(m || "").toLowerCase().replace(/^@cf\//, "").replace(/^nv:|^gm:|^gh:|^free:/, "").split("/").pop().replace(/:free$/, "");
 function allProviders(env) {
   if (!env.PROVIDERS) return DEFAULT_PROVIDERS;
   try { const p = JSON.parse(env.PROVIDERS); return Array.isArray(p) ? { ...DEFAULT_PROVIDERS, main: p } : { ...DEFAULT_PROVIDERS, ...p }; }
@@ -241,7 +268,7 @@ async function callProvider(p, env, body) {
       return { status: /limit|neuron|quota|429/i.test(msg) ? 429 : 502, data: { error: { message: msg } }, wait: null };
     }
   }
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 150000);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), p.timeoutMs || 150000); // NVIDIA gratis a veces no responde: se corta antes
   try {
     const r = await fetch(p.url, {
       method: "POST", signal: ctl.signal,
@@ -277,7 +304,7 @@ async function handleChat(req, env, cors) {
   const list = (await resolveFree(providers(env, task), env))
     .filter(p => !(p.text && budget.images))                  // los de solo texto no leen imágenes
     .filter(p => !(p.maxChars && budget.text > p.maxChars))   // los de consulta corta no reciben textos largos
-    .filter(p => !(typeof input.avoid === "string" && input.avoid && p.model === input.avoid)) // un revisor no puede ser el redactor
+    .filter(p => !(typeof input.avoid === "string" && input.avoid && baseModel(p.model) === baseModel(input.avoid))) // un revisor no puede ser el redactor (aunque venga de otro proveedor)
     .filter(p => !(p.name === "cloudflare" && isDead(p.model)));                                 // retirados: no se intentan
   if (!list.length) return json({ error: `No hay proveedor configurado para la tarea "${task}" (revise las claves GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY u OPENROUTER_API_KEY).` }, 503, cors);
 
@@ -343,14 +370,14 @@ export default {
           DEAD.delete(m); return [m, out ? "responde" : "sin respuesta"]; }
         catch (e) { const msg = String(e?.message || e); if (GONE.test(msg)) DEAD.set(m, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) }); return [m, "error: " + msg.slice(0, 140)]; }
       }));
-      return json({ ok: true, version: "1.20", probe: Object.fromEntries(res) }, 200, cors);
+      return json({ ok: true, version: "1.21", probe: Object.fromEntries(res) }, 200, cors);
     }
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.20", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.21", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", nvidia: env.NVIDIA_API_KEY ? NVCAT.status : "sin clave", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

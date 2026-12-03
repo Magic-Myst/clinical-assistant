@@ -205,6 +205,13 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.14 (Worker 1.21): consejo de cinco modelos fuertes
+- Se retiran del consejo Nemotron, Mistral Small, GPT-OSS 20B, Llama 4 Scout y los "gratuitos al azar" de OpenRouter. Si un modelo fuerte falla, su lugar queda vacío y se avisa: mejor un hueco que una voz que objeta en falso.
+- El consejo queda así: Qwen 3.8 en Groq (seguridad), Gemini Flash-Lite (farmacología), GPT-OSS 120B (evidencia), DeepSeek V3.2 por NVIDIA (diagnóstico), Kimi K2 por NVIDIA (decisión) y Qwen 3.8 en Cloudflare (integridad). GLM 4.7 es el respaldo de los dos de NVIDIA.
+- Se agrega NVIDIA (build.nvidia.com) con la clave `NVIDIA_API_KEY`, que vence a los 6 meses (la actual vence el 3 de junio de 2027). El catálogo se consulta cada 6 h y el tiempo de espera es de 90 s. El límite es de 40 solicitudes por minuto.
+- Un mismo modelo puede cubrir dos funciones: sus observaciones cuentan, pero en el consenso vota una sola vez. El redactor se reconoce aunque llegue por otro proveedor.
+- Los resultados del examen y la asignación de los puestos que cambiaron se descartan solos (consejo v2). Se conservan los de Qwen y Gemini.
+
 ### 3.13
 - Dos casos de farmacología fina en el examen: sitagliptina sin ajuste a TFGe 38; metformina a 2000 mg/día con TFGe 30 a 45; alopurinol con azatioprina; trimetoprim-sulfametoxazol con warfarina sin vigilar el INR. Incluyen trampas correctas, como dapagliflozina con TFGe 38 o simvastatina 20 mg con amlodipino. En total son 12 casos y 35 errores.
 - El examen alimenta la reputación **por modelo**, porque cuando un modelo falla responde otro. El veto clínico de una sola voz exige ahora una reputación ≥ 0.6 en ese tema: un modelo con muchas objeciones falsas ya no corrige solo.

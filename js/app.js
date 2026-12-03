@@ -1,19 +1,19 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.13";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.13";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.13";
-import * as P from "./prompts.js?v=3.13";
-import { deidentify } from "./deid.js?v=3.13";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.13";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.13";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.13";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.13";
-import { safetyFixes } from "./safety.js?v=3.13";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.13";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.13";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.13";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.13";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.13";
-import { shrinkImage } from "./images.js?v=3.13";
+import { loadSettings, saveSettings } from "./config.js?v=3.14";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.14";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.14";
+import * as P from "./prompts.js?v=3.14";
+import { deidentify } from "./deid.js?v=3.14";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.14";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.14";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.14";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.14";
+import { safetyFixes } from "./safety.js?v=3.14";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.14";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.14";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.14";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.14";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.14";
+import { shrinkImage } from "./images.js?v=3.14";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -325,19 +325,22 @@ async function reviewAnalysis(content, ctx, onWait) {
       .filter(p => !(ctx.protect || []).some(x => findLoose(x, p.cita) !== -1)).filter(p => isPatientClaim(p, content)).slice(0, 10); } catch { /* respuesta no válida */ }
     // Objeciones de cita comprobadas por código: si el resumen sí lo dice (o es un dato del caso), se descartan.
     probs = probs.filter(p => { const why = refutedCiteClaim(p, content, ctx.articles || [], [ctx.caseText, ctx.calcs].join("\n")); if (why) { refuted.push({ ...p, by: r.value.model, why }); repUpdate(STORE, r.value.model, catOf(p.tipo), false, 1); } return !why; });
-    const self = ctx.writer && r.value.model === ctx.writer; // un modelo no revisa su propio texto
-    const dup = self || seenModels.has(r.value.model); seenModels.add(r.value.model);
-    panel.push({ label: COUNCIL[i][1], ok: !dup, dup, self, model: r.value.model, probs: dup ? [] : probs, before: (r.value.fallbacks || []).map(f => String(f).replace(/^(\S+)\s+(\S+):\s*(\d{3})?.*$/, (m, prov, mod, code) => `${mod.split("/").pop()}${code ? " " + code : ""}`)).slice(0, 4) });
+    // El mismo modelo con otro proveedor sigue siendo el mismo modelo (GPT-OSS en Groq o en Cloudflare).
+    const base = m => String(m || "").toLowerCase().replace(/^@cf\//, "").split("/").pop().replace(/:free$/, "");
+    const self = ctx.writer && base(r.value.model) === base(ctx.writer); // un modelo no revisa su propio texto
+    // Un modelo puede cubrir dos funciones (dos enfoques), pero en el consenso vota una sola vez.
+    const dup = !self && seenModels.has(base(r.value.model)); seenModels.add(base(r.value.model));
+    panel.push({ label: COUNCIL[i][1], ok: !self, dup, self, voter: base(r.value.model), model: r.value.model, probs: self ? [] : probs, before: (r.value.fallbacks || []).map(f => String(f).replace(/^(\S+)\s+(\S+):\s*(\d{3})?.*$/, (m, prov, mod, code) => `${mod.split("/").pop()}${code ? " " + code : ""}`)).slice(0, 4) });
   });
-  const voters = panel.filter(x => x.ok);
+  const voters = panel.filter(x => x.ok && !x.dup); // modelos distintos que revisaron
   // Agrupar por frase señalada
   const clusters = [];
   const same = (a, b) => findLoose(a, b) !== -1 || findLoose(b, a) !== -1;
   for (const i of issues) clusters.push({ cita: i.cita, tipo: i.tipo, explicacion: i.explicacion, code: true, votes: new Set(), fixes: [] });
-  for (const v of voters) for (const p of v.probs) {
+  for (const v of panel.filter(x => x.ok)) for (const p of v.probs) { // todas las funciones aportan observaciones
     let c = clusters.find(x => same(x.cita, p.cita));
     if (!c) { c = { cita: p.cita, tipo: p.tipo, explicacion: p.explicacion, code: false, votes: new Set(), fixes: [] }; clusters.push(c); }
-    c.votes.add(v.label); c.fixes.push({ cita: p.cita, reemplazo: p.reemplazo || "", explicacion: p.explicacion, by: v.model });
+    c.votes.add(v.voter || v.label); // votos por modelo distinto, no por función c.fixes.push({ cita: p.cita, reemplazo: p.reemplazo || "", explicacion: p.explicacion, by: v.model });
     if (!c.explicacion) c.explicacion = p.explicacion;
   }
   // Reputación: objeción que coincide con otro revisor o con lo que detectó el código = acierto de ese modelo en ese tema.
@@ -396,7 +399,7 @@ const councilLine = rv => { const v = (rv.panel || []).filter(x => x.ok).length;
 function reviewHTML(rv) {
   const voters = (rv.panel || []).filter(x => x.ok);
   let h = `<section class="review" aria-labelledby="rev-h"><h2 id="rev-h">Acta del consejo de revisión</h2>`;
-  h += `<ul class="panel-list">${(rv.panel || []).map(p => `<li>${esc(p.label)}: ${p.ok ? esc(p.model) + `, ${plural(p.probs.length, "observación", "observaciones")}` + ((p.before || []).length ? ` (antes no respondieron: ${esc(p.before.join(", "))})` : "") : p.self ? `es el mismo modelo que redactó (${esc(p.model)}); no revisa su propio texto` : p.dup ? `mismo modelo que otro revisor (${esc(p.model)}); no vota dos veces${(p.before || []).length ? `. Antes no respondieron: ${esc(p.before.join(", "))}` : ""}` : "no disponible (" + esc(p.error) + ")"}</li>`).join("")}<li>Página: citas, cifras, cálculos, niveles y frases comprobados por código</li></ul>`;
+  h += `<ul class="panel-list">${(rv.panel || []).map(p => `<li>${esc(p.label)}: ${p.ok ? esc(p.model) + `, ${plural(p.probs.length, "observación", "observaciones")}` + (p.dup ? " (mismo modelo que otro revisor, con otra función: en el consenso vota una vez)" : "") + ((p.before || []).length ? ` (antes no respondieron: ${esc(p.before.join(", "))})` : "") : p.self ? `es el mismo modelo que redactó (${esc(p.model)}); no revisa su propio texto` : p.dup ? `mismo modelo que otro revisor (${esc(p.model)}); no vota dos veces${(p.before || []).length ? `. Antes no respondieron: ${esc(p.before.join(", "))}` : ""}` : "no disponible (" + esc(p.error) + ")"}</li>`).join("")}<li>Página: citas, cifras, cálculos, niveles y frases comprobados por código</li></ul>`;
   if (voters.length <= 1) h += `<p class="hint">Solo ${voters.length ? "un revisor respondió" : "la página revisó"}; sin consejo completo, las correcciones no tienen confirmación cruzada.</p>`;
   if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length && !(rv.replica || []).length && !(rv.citesRemoved || []).length && !(rv.refuted || []).length && !rv.calib && !(rv.safety || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
   const why = a => a.veto ? "error grave señalado por un revisor y verificado por la página (veto clínico)" : a.code ? "detectado por la página" + (a.votos ? ` y ${plural(a.votos, "revisor", "revisores")}` : "") : `${a.votos} de ${voters.length} revisores coinciden`;
@@ -1417,11 +1420,11 @@ $("aj-guardar").onclick = async () => {
 $("aj-probar").onclick = async () => {
   const h = await refreshStatus();
   const t = h.tasks || {};
-  const SRC = { groq: "Groq", gemini: "Gemini (Google)", mistral: "Mistral", openrouter: "OpenRouter", github: "GPT de GitHub Models", cloudflare: "IA de Cloudflare" };
+  const SRC = { groq: "Groq", gemini: "Gemini (Google)", nvidia: "NVIDIA", mistral: "Mistral", openrouter: "OpenRouter", github: "GPT de GitHub Models", cloudflare: "IA de Cloudflare" };
   const have = new Set(Object.values(t).flat().map(x => String(x).split(" ")[0]));
   const conn = Object.keys(SRC).filter(k => have.has(k)).map(k => SRC[k]), miss = Object.keys(SRC).filter(k => !have.has(k)).map(k => SRC[k]);
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de GitHub Models: ${esc(h.github_models || "no informado")}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.16", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
+    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de NVIDIA: ${esc(h.nvidia || "no informado")}${/401|403/.test(h.nvidia || "") ? " (la clave venció o no es válida: genere otra en build.nvidia.com y reemplácela en Cloudflare)" : ""}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.16", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
   if (!h.ok || (h.version || "").localeCompare("1.18", undefined, { numeric: true }) < 0) return;
   // Prueba real de los modelos de Cloudflare: cada uno recibe una consulta mínima.
@@ -1443,7 +1446,7 @@ const CATL = Object.fromEntries(ROLE_IDS.map(r => [r, P.ROLES[r][0]]));
 const shortModel = m => String(m || "").split("/").pop().replace(/-instruct.*$|-fp8.*$|:free$/, "");
 function rolesLine() {
   const a = getAssign(STORE); const ex = examGet(STORE);
-  const model = t => shortModel(ex.results?.[t]?.model) || ({ verify: "Qwen 3.8", council_b: "Gemini Flash-Lite", council_c: "GLM 4.7", council_d: "Mistral Small 3.1", council_e: "Nemotron o Llama 3.3", council_f: "Llama 4 Scout" })[t] || t;
+  const model = t => shortModel(ex.results?.[t]?.model) || ({ verify: "Qwen 3.8 (Groq)", council_b: "Gemini Flash-Lite", council_c: "GPT-OSS 120B", council_d: "DeepSeek (NVIDIA)", council_e: "Kimi K2 (NVIDIA)", council_f: "Qwen 3.8 (Cloudflare)" })[t] || t;
   $("roles-now").innerHTML = `<p class="hint">${a.source === "examen" ? `Asignación por examen del ${esc(a.date)}.` : a.source === "examen parcial" ? `Asignación por examen parcial del ${esc(a.date)} (${a.done} de 6 modelos medidos).` : "Asignación inicial (suposición, sin examen todavía)."}</p>
     <table class="roles"><thead><tr><th scope="col">Función</th><th scope="col">Modelo</th></tr></thead><tbody>${ROLE_IDS.map(r => `<tr><td>${esc(CATL[r])}</td><td>${esc(model(a.map[r]))}</td></tr>`).join("")}</tbody></table>`;
 }
