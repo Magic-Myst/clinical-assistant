@@ -1,0 +1,16 @@
+name: Explorar COFEPRIS (temporal)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  explorar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          pip install -q playwright >/dev/null && python3 -m playwright install --with-deps chromium >/dev/null 2>&1
+          mkdir -p muestras
+          timeout 400 python3 scripts/mx/explorar_cofepris.py
+          git config user.name "Magic-Myst"; git config user.email "Magic-Myst@users.noreply.github.com"
+          git checkout -b muestras-cofepris; git add -f muestras; git commit -qm "Muestras COFEPRIS"; git push -f -q origin muestras-cofepris
