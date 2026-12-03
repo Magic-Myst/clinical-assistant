@@ -1,24 +1,38 @@
 name: Explorar fuentes de México (temporal)
 on: workflow_dispatch
+permissions:
+  contents: write
 jobs:
   explorar:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: CNIS (muestra)
+      - name: Muestras para revisar
         run: |
-          pip install -q pdfplumber >/dev/null
+          set +e
+          pip install -q pypdf playwright >/dev/null && python3 -m playwright install --with-deps chromium >/dev/null 2>&1
+          mkdir -p muestras
           curl -sL -m 300 -A "Mozilla/5.0" -o cnis.pdf "https://dof.gob.mx/2025/SALUD/SALUD_260425.pdf"
-          python3 scripts/mx/cnis.py cnis.pdf muestra.json --paginas 105-125
           python3 - <<'PY'
-          import json
-          m=json.load(open("muestra.json"))
-          print("NOMBRES:", [x["nombre"] for x in m])
-          for x in m:
-            if x["nombre"] in ("METFORMINA","GLIBENCLAMIDA","INSULINA GLARGINA","DAPAGLIFLOZINA","EMPAGLIFLOZINA","SITAGLIPTINA","LINAGLIPTINA"):
-              print(json.dumps(x,ensure_ascii=False,indent=1)[:3500])
+          from pypdf import PdfReader, PdfWriter
+          r=PdfReader("cnis.pdf")
+          for a,b,name in [(1,6,"inicio"),(105,125,"endocrino"),(400,410,"medio"),(1990,2009,"final")]:
+            w=PdfWriter()
+            for i in range(a-1,min(b,len(r.pages))): w.add_page(r.pages[i])
+            w.write(f"muestras/cnis-{name}-{a}-{b}.pdf")
           PY
-      - name: COFEPRIS con navegador
-        run: |
-          pip install -q playwright >/dev/null && python3 -m playwright install --with-deps chromium >/dev/null 2>&1
-          timeout 300 python3 scripts/mx/explorar_cofepris.py || true
+          python3 - <<'PY'
+          import asyncio
+          from playwright.async_api import async_playwright
+          async def main():
+            async with async_playwright() as p:
+              b=await p.chromium.launch(); pg=await b.new_page(user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36")
+              await pg.goto("https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/", timeout=90000, wait_until="networkidle")
+              open("muestras/cofepris-inicio.html","w").write(await pg.content())
+              await pg.screenshot(path="muestras/cofepris-inicio.png", full_page=True)
+              await b.close()
+          asyncio.run(main())
+          PY
+          ls -la muestras
+          git config user.name "Magic-Myst"; git config user.email "Magic-Myst@users.noreply.github.com"
+          git checkout -b muestras-exploracion; git add muestras; git commit -qm "Muestras de fuentes de México para revisar"; git push -f -q origin muestras-exploracion
