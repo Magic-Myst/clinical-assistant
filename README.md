@@ -205,6 +205,11 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.20: Novedades con resumen para presentaciones
+- La búsqueda se traduce al inglés aunque sea una sola palabra en español sin acentos (antes «dislipidemia» se buscaba tal cual y casi no daba resultados).
+- Se excluyen las fe de erratas y los avisos de corrección o retractación: no son estudios.
+- El resumen con IA se genera solo, arriba de los resultados, con una sección nueva, «Para su presentación»: de 3 a 5 viñetas con la cifra clave copiada del resumen del artículo y su PMID, verificadas contra PubMed.
+
 ### 3.19: Vademécum centrado en México
 - La ficha principal es la del **Compendio Nacional de Insumos para la Salud** (Consejo de Salubridad General, DOF): indicaciones, vía y dosis, contraindicaciones y precauciones, interacciones, efectos adversos, riesgo en el embarazo, generalidades y presentaciones con sus claves. Son 1,323 medicamentos: la versión 2025 más sus 16 actualizaciones hasta el 10/11/2026.
 - **Se actualiza solo.** La tarea de GitHub `actualizar-vademecum.yml` corre cada lunes. Revisa el índice del DOF (con reintentos y una ventana de 60 días), lee cada actualización en HTML de sidof.segob.gob.mx y vuelve a armar `data/cnis.json`. Si el Consejo emite una versión completa nueva, la toma como base. Si algo falla, no publica y la página sigue con la última versión buena.

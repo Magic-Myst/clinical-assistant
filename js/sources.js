@@ -1,4 +1,4 @@
-import { journalTier, TOP_JOURNALS_FILTER } from "./scholar.js?v=3.19";
+import { journalTier, TOP_JOURNALS_FILTER } from "./scholar.js?v=3.20";
 // Búsqueda en vivo: PubMed (E-utilities), ClinicalTrials.gov (API v2) y Europe PMC (preprints).
 // Este módulo no usa IA. Recibe una función getText(url) para poder pasar por el Worker
 // y un parseXML(texto) (DOMParser en el navegador) para leer las respuestas de PubMed.
@@ -31,7 +31,7 @@ export function classify(pubTypes) {
 }
 
 // ---------- Constructor de consultas ----------
-const HUMANS = 'NOT (animals[mh] NOT humans[mh]) NOT "retracted publication"[pt]';
+const HUMANS = 'NOT (animals[mh] NOT humans[mh]) NOT "retracted publication"[pt] NOT "published erratum"[pt] NOT "retraction of publication"[pt]';
 
 // Qué tipos de estudio buscar según el enfoque de la pregunta.
 export const FOCUS_BUCKETS = {
@@ -208,7 +208,9 @@ export function createSources({ getText, parseXML }) {
     const relaxed = offTopic.length > 0 && arts.length - retracted.length - offTopic.length < 3;
     if (relaxed) offTopic = [];
     for (const a of arts) { a.found = ids.get(a.pmid) || ""; a.qi = qIndex.has(a.pmid) ? qIndex.get(a.pmid) : 99; }
-    const kept = arts.filter(a => !a.retracted && !offTopic.includes(a))
+    // Fe de erratas y avisos de corrección o retractación: no son estudios (llegan si PubMed aún no los clasificó).
+    const notice = a => /^(correction|erratum|corrigendum|retraction|expression of concern|withdrawn)\b/i.test(String(a.title || "").trim());
+    const kept = arts.filter(a => !a.retracted && !offTopic.includes(a) && !notice(a))
       .sort((a, b) => a.rank - b.rank || (b.tier || 0) - (a.tier || 0) || (+b.year || 0) - (+a.year || 0)); // diseño, luego revista, luego año
     return { articles: kept, retracted, offTopic, relaxed, log };
   }

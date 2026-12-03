@@ -121,6 +121,8 @@ Viñetas: novedad, fecha, [PMID:n] o NCT, nivel N0–N3 y qué cambia frente a l
 NCT, fase, estado, si hay sedes en México o Latinoamérica.
 ## Qué todavía NO cambia la práctica
 Lo que es prometedor pero no está listo (N2/N3), con su contraevidencia.
+## Para su presentación
+De 3 a 5 viñetas listas para una diapositiva: el hallazgo en una frase, la cifra clave COPIADA del resumen del artículo (si el resumen no trae cifra, no inventes una) y la cita [PMID:n]. Prioriza guías, revistas de primer nivel y ensayos aleatorizados.
 Ventana de tiempo usada: indícala.`;
 
 // Traducción de la búsqueda del médico a una consulta de PubMed.

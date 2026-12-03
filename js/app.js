@@ -1,21 +1,21 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.19";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.19";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.19";
-import * as P from "./prompts.js?v=3.19";
-import { deidentify } from "./deid.js?v=3.19";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.19";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.19";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.19";
-import { createVademecum, createMexico, EMBARAZO, sanitizeFicha, findDrugNames, SECTIONS, COFEPRIS_VISOR } from "./vademecum.js?v=3.19";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.19";
-import { safetyFixes } from "./safety.js?v=3.19";
-import { drugsFromText, translateQuery, looksSpanish, DRUG_NAMES, drugNamesEN } from "./dict.js?v=3.19";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.19";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.19";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.19";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.19";
-import { shrinkImage } from "./images.js?v=3.19";
-export const APP_VERSION = "3.19";
+import { loadSettings, saveSettings } from "./config.js?v=3.20";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.20";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.20";
+import * as P from "./prompts.js?v=3.20";
+import { deidentify } from "./deid.js?v=3.20";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.20";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.20";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.20";
+import { createVademecum, createMexico, EMBARAZO, sanitizeFicha, findDrugNames, SECTIONS, COFEPRIS_VISOR } from "./vademecum.js?v=3.20";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.20";
+import { safetyFixes } from "./safety.js?v=3.20";
+import { drugsFromText, translateQuery, looksSpanish, DRUG_NAMES, drugNamesEN } from "./dict.js?v=3.20";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.20";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.20";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.20";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.20";
+import { shrinkImage } from "./images.js?v=3.20";
+export const APP_VERSION = "3.20";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -108,7 +108,10 @@ window.addEventListener("hashchange", () => {
 
 // ---------------- Presentación de evidencia ----------------
 async function toPubmedQuery(text) {
-  if (!looksSpanish(text)) return { query: text.trim(), how: "texto original" };
+  // Se deja tal cual solo si ya es inglés (palabras en inglés o sintaxis de PubMed); una palabra sola en español
+  // como «dislipidemia» no lleva acentos y antes se buscaba sin traducir.
+  const english = /\[[a-z]+\]|\b(and|or|not|of|the|with|for|in|treatment|therapy|patients|disease)\b/i.test(text) || translateQuery(text).query.trim().toLowerCase() === text.trim().toLowerCase() && /(tion|ism|emia|itis|osis|ology|ics|ers?)\b/i.test(text) && !/(ción|cion|ía|ia|ismo|ica|ico|osa|oso)\b/i.test(text);
+  if (!looksSpanish(text) && english) return { query: text.trim(), how: "texto original" };
   if (client.hasAI() && settings.ACCESS_CODE) {
     try {
       const r = await client.chat({ system: P.TRANSLATE_QUERY, user: text, maxTokens: 500 });
@@ -1399,7 +1402,7 @@ $("nov-form").addEventListener("submit", async e => {
       `<div class="art"><div class="art-side"><span class="lvl">Preprint</span>N3, solo hipótesis</div><div><div class="t"><a href="${p.url}" target="_blank" rel="noopener">${esc(p.title)}</a></div><p class="m">${esc(p.date)}${p.doi ? ", DOI " + esc(p.doi) : ""}</p></div></div>`).join("") : "<p>Ninguno encontrado.</p>");
     h += logHTML(ev.log, q.how);
     $("nov-resultados").innerHTML = h; fillImpact(ev.articles); translateFigures(ev.articles); selRender();
-    if ((ev.articles.length || trials.length) && settings.ACCESS_CODE) $("nov-ia-zona").hidden = false;
+    if ((ev.articles.length || trials.length) && settings.ACCESS_CODE) { $("nov-ia-zona").hidden = false; $("nov-ia-btn").click(); } // el resumen se arma solo
   } catch (e) { show(st, esc(e.message), "alert"); }
   finally { busy(btn, false); }
 });
