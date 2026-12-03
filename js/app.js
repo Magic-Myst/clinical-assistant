@@ -1,14 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.5";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.5";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.5";
-import * as P from "./prompts.js?v=3.5";
-import { deidentify } from "./deid.js?v=3.5";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.5";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.5";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.5";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.5";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.5";
-import { shrinkImage } from "./images.js?v=3.5";
+import { loadSettings, saveSettings } from "./config.js?v=3.6";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.6";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.6";
+import * as P from "./prompts.js?v=3.6";
+import { deidentify } from "./deid.js?v=3.6";
+import { patternSearches, patternKeyTest } from "./patterns.js?v=3.6";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.6";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.6";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.6";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.6";
+import { doseLock, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.6";
+import { shrinkImage } from "./images.js?v=3.6";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -310,7 +311,7 @@ function analysisHTML(content, articles, trials) {
 }
 // Aviso de capacidad: dice en números reales si este análisis se hizo con menos modelos de lo previsto
 // (límites gratuitos agotados, saturación), porque eso reduce su confiabilidad.
-const WEAK_WRITER = /@cf\/|openrouter\/free|lite|gpt-oss-20b|-mini|:free$/i;
+const WEAK_WRITER = /@cf\/meta\/llama-3|openrouter\/free|lite|gpt-oss-20b|-mini|:free$/i;
 function capacity({ writer, fallbacks = [], rv = null, iv = null, extra = [] }) {
   const facts = []; let score = 0;
   if (writer && fallbacks.length) { facts.push(`El análisis lo redactó un modelo de respaldo (${writer}) porque no respondieron ${plural(fallbacks.length, "modelo previo", "modelos previos")}.`); score += WEAK_WRITER.test(writer) ? 2 : 1; }
@@ -431,8 +432,20 @@ $("caso-texto").addEventListener("input", updateCounter);
 
 // ---------- Piezas del flujo del caso ----------
 const focusMap = { guia: "guia", tratamiento: "caso_tx", diagnostico: "caso_dx" };
+// Pertinencia: si la búsqueda no trae términos, el artículo debe mencionar al menos 2 de sus palabras clave
+// (evita que "diabetes" sola traiga reflujo, diabetes tipo 1 o glucagón).
+const QSTOP = new Set("management treatment therapy evaluation diagnosis approach guideline guidelines patients patient clinical adults older review study studies outcomes outcome versus with without associated".split(" "));
+const keyTerms = q => { const w = [...new Set(String(q).toLowerCase().replace(/\[[a-z]+\]|\b(and|or|not)\b|["()*]/g, " ").split(/[^a-z0-9-]+/).filter(x => x.length >= 4 && !QSTOP.has(x)))].slice(0, 5);
+  if (w.length < 2) return w; const pairs = []; for (let i = 0; i < w.length; i++) for (let j = i + 1; j < w.length; j++) pairs.push(w[i] + " " + w[j]); return pairs; };
 const toQueries = searches => searches.flatMap(b => buildQueries(b.consulta, { years: settings.YEARS_EVIDENCE, guideYears: 8, focus: focusMap[b.proposito] || "guia", retmax: 3,
-  terms: Array.isArray(b.terminos) ? b.terminos.slice(0, 4) : [] }).map(q => ({ ...q, label: `${q.label}: ${b.consulta}` })));
+  terms: Array.isArray(b.terminos) && b.terminos.length ? b.terminos.slice(0, 5) : keyTerms(b.consulta) }).map(q => ({ ...q, label: `${q.label}: ${b.motivo || b.consulta}` })));
+// Artículos para la IA: por turnos entre búsquedas (en su orden de prioridad), lo mejor de cada una primero.
+function pickForAI(articles, n) {
+  const groups = new Map(); for (const a of articles) { const k = (a.found || "").replace(/^[^:]*:\s*/, ""); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
+  const lists = [...groups.values()].map(g => g.sort((x, y) => x.rank - y.rank || (+y.year || 0) - (+x.year || 0)));
+  const out = []; for (let i = 0; out.length < n && lists.some(l => l.length > i); i++) for (const l of lists) { if (l[i] && out.length < n && !out.includes(l[i])) out.push(l[i]); }
+  return out;
+}
 const mergeEvidence = (a, b) => {
   const seen = new Set(a.articles.map(x => x.pmid));
   const add = b.articles.filter(x => !seen.has(x.pmid));
@@ -588,7 +601,7 @@ $("caso-btn").onclick = async () => {
     s.start(2);
     const mentionsDrugs = /\b\d+\s*mg\b|metformina|insulina|estatina|omeprazol|losart|enalapril|glimepirida|aspirina/i.test(di.text);
     const structOk = c => { try { const j = parseJSONLoose(c); return (j.diferencial || []).length > 0 && (!mentionsDrugs || (j.farmacos || []).length > 0); } catch { return false; } };
-    const r1 = await client.chat({ accept: structOk, system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 2400,
+    const r1 = await client.chat({ accept: structOk, system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 3600,
       user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") + (memo ? "\n\n" + memo : "") }, wait(2));
     let st = null;
     try { st = parseJSONLoose(r1.content); } catch { /* se reintenta abajo */ }
@@ -604,6 +617,10 @@ $("caso-btn").onclick = async () => {
       } catch { /* se queda con lo que haya */ }
     }
     st = st || { resumen: di.text.slice(0, 1200), diferencial: [], bisagras: [], residuo: [], busquedas: [], preguntas: [] };
+    // Una estructura reparada puede traer elementos vacíos al final: se quitan.
+    st.diferencial = (st.diferencial || []).filter(d => d && d.entidad); st.bisagras = (st.bisagras || []).filter(b => b && b.dato);
+    st.busquedas = (st.busquedas || []).filter(b => b && b.consulta); st.farmacos = (st.farmacos || []).filter(f => f && (f.generico_en || f.nombre));
+    st.residuo = (st.residuo || []).filter(x => typeof x === "string" && x.trim());
     // Respaldo por código: si la IA no listó los fármacos, se extraen del texto para no perder fichas e interacciones.
     if (!(st.farmacos || []).length) { const df = drugsFromText(di.text); if (df.length) { st.farmacos = df; s.note(2, `${plural(df.length, "fármaco", "fármacos")} tomados del texto por la página`); } }
     const pendientes = (st.bisagras || []).filter(b => /PEND|INOBT/i.test(b.estado || ""));
@@ -626,11 +643,18 @@ $("caso-btn").onclick = async () => {
     ].filter(Boolean).join("\n");
 
     s.start(3);
-    let searches = (st.busquedas || []).filter(b => b && b.consulta).slice(0, 4);
-    if (!searches.length) searches = [{ proposito: "guia", consulta: translateQuery(di.text.slice(0, 200)).query }];
+    // Búsquedas: primero las de los patrones que la página detecta por código (no dependen de la IA), luego las de la IA.
+    const pat = patternSearches(raw);
+    const aiSearches = (st.busquedas || []).filter(b => b && b.consulta).slice(0, 4);
+    let searches = [...pat.slice(0, 4), ...aiSearches].slice(0, 7);
+    if (!searches.length) {
+      const dx = (st.diferencial || []).map(d => d.entidad_en || d.entidad).filter(Boolean)[0];
+      searches = [{ proposito: "guia", consulta: dx ? translateQuery(dx).query : translateQuery(di.text.split(/[.\n]/).find(x => /dolor|perdida|pérdida|fiebre|disnea|ictericia|sangrado|debilidad/i.test(x)) || di.text.slice(0, 120)).query }];
+    }
     if (!searches.some(b => b.proposito === "guia")) searches[0] = { ...searches[0], proposito: "guia" };
+    if (pat.length) s.note(3, `patrones detectados por la página: ${pat.map(p => p.motivo).join("; ")}`);
     let ev = await sources.searchPubmed(toQueries(searches), msg => s.note(3, msg));
-    s.done(3, `${plural(ev.articles.length, "artículo pertinente", "artículos pertinentes")}${ev.offTopic.length ? `, ${ev.offTopic.length} fuera de tema descartados` : ""}${ev.retracted.length ? `, ${ev.retracted.length} retractados excluidos` : ""}`);
+    s.done(3, `${pat.length ? `${plural(pat.length, "patrón clínico detectado", "patrones clínicos detectados")} por la página; ` : ""}${plural(ev.articles.length, "artículo pertinente", "artículos pertinentes")}${ev.offTopic.length ? `, ${ev.offTopic.length} fuera de tema descartados` : ""}${ev.retracted.length ? `, ${ev.retracted.length} retractados excluidos` : ""}`);
 
     s.start(4);
     const sr = await secondRound(structured0, ev, wait(4));
@@ -663,7 +687,9 @@ $("caso-btn").onclick = async () => {
     s.start(8);
     ev = populationFilter(ev, raw);
     const deepArts = dr && dr.ok ? dr.table.flatMap(k => k.evidencia).filter((x, i, arr) => arr.findIndex(y => y.pmid === x.pmid) === i).slice(0, 3) : [];
-    const forAI = [...ev.articles.filter(x => !deepArts.some(d => d.pmid === x.pmid)).slice(0, Math.min(8, settings.MAX_EVIDENCE_FOR_AI) - deepArts.length), ...deepArts];
+    const forAI = [...pickForAI(ev.articles.filter(x => !deepArts.some(d => d.pmid === x.pmid)), Math.min(10, Math.max(8, settings.MAX_EVIDENCE_FOR_AI)) - deepArts.length), ...deepArts];
+    // Prueba clave: la de la IA; si no la definió, la del patrón detectado por la página.
+    if (!st.prueba_clave?.prueba) { const pk = patternKeyTest(raw); if (pk) st.prueba_clave = { ...pk, pretest_pct: 0, base_pretest: "", fromPattern: true }; }
     const kt = await keyTest(st.prueba_clave, ev.articles, wait(8));
     if (kt.ok) { s.done(8, `${kt.prueba}: si positiva ${kt.res.postPos}%, si negativa ${kt.res.postNeg}%`); if (!forAI.includes(kt.article)) forAI.push(kt.article); }
     else s.skip(8, kt.why);
@@ -684,6 +710,7 @@ $("caso-btn").onclick = async () => {
     s.start(11);
     const ctx = { caseText: di.text, calcs: [calcsAll, lab.text].filter(Boolean).join("\n\n"), memoText: memo, articles: forAI, writer: r2.model };
     const rv = await reviewAnalysis(r2.content, ctx, wait(11));
+    const dl = doseLock(rv.text, di.text); rv.text = dl.text; rv.locked = dl.locked;
     s.done(11, councilLine(rv));
 
     s.start(12);
@@ -694,20 +721,31 @@ $("caso-btn").onclick = async () => {
     const capExtra = [];
     if (dr && !dr.ok) capExtra.push("La investigación profunda se activó pero no se completó.");
     const cap = capacity({ writer: r2.model, fallbacks: r2.fallbacks || [], rv, iv, extra: capExtra });
+    // Ficha completa aunque la estructura haya fallado: lo que falte se toma del análisis ya revisado.
+    const secText = n => (rv.text.match(new RegExp(`^#{1,3}\\s*${n}\\b[^\\n]*\\n([\\s\\S]*?)(?=^#{1,3}\\s*\\d|$(?![\\s\\S]))`, "m")) || [, ""])[1];
+    const bullets = t => t.split("\n").map(l => l.match(/^\s*[-*•]\s+(?:\*\*)?([^:*\n]{4,120})/)).filter(Boolean).map(m => m[1].trim());
+    const pendShow = pendientes.length ? pendientes.map(b => b.dato) : bullets(secText(8)).slice(0, 5);
+    const residuoShow = (st.residuo || []).length ? st.residuo : (dr && dr.ok && dr.residuo?.length ? dr.residuo
+      : (secText(2).match(/Residuo[^:]*:\s*([^\n]+)/i) || [, ""])[1] ? [(secText(2).match(/Residuo[^:]*:\s*([^\n]+)/i))[1].replace(/\*\*/g, "").slice(0, 220)] : []);
+    const decision = (rv.text.match(/DECISI[ÓO]N:\s*([^\n]+)/i) || [, ""])[1].replace(/\*\*/g, "").trim();
+    const ktShow = kt.ok ? `${esc(kt.prueba)} para ${esc(kt.entidad)}: de ${kt.pre}% a ${kt.res.postPos}% si positiva y ${kt.res.postNeg}% si negativa`
+      : st.prueba_clave?.prueba ? `${esc(st.prueba_clave.prueba)}${st.prueba_clave.entidad ? " para " + esc(st.prueba_clave.entidad) : ""}; no se calculó el cambio de probabilidad (${esc(kt.why)})`
+      : decision ? `${esc(decision)}; no se calculó el cambio de probabilidad (${esc(kt.why)})` : esc(kt.why);
     const ficha = `<dl class="ficha">
       <dt>Evidencia usada</dt><dd>${plural(forAI.length, "artículo", "artículos")}: ${plural(count("guia"), "guía", "guías")}, ${plural(count("ma"), "metaanálisis o revisión sistemática", "metaanálisis o revisiones sistemáticas")}, ${plural(count("eca"), "ensayo aleatorizado", "ensayos aleatorizados")}${sr.preguntas.length ? "; incluye segunda ronda" : ""}</dd>
       <dt>Ensayos reclutando</dt><dd>${trials.length}${trials.some(t => t.local) ? `, ${trials.filter(t => t.local).length} con sede en ${esc(countryName())}` : ""}</dd>
       <dt>Imágenes</dt><dd>${memos.length ? memos.map(m => (m.both ? "doble lectura" : "una lectura") + " de " + esc(m.modalidad || m.name)).join("; ") : "ninguna"}</dd>
-      <dt>Datos pendientes que cambian la conducta</dt><dd>${pendientes.length ? pendientes.map(b => esc(b.dato)).join("; ") : "ninguno"}</dd>
-      <dt>Hallazgos sin explicar</dt><dd>${(st.residuo || []).length ? st.residuo.map(esc).join("; ") : "ninguno"}</dd>
+      <dt>Datos pendientes que cambian la conducta</dt><dd>${pendShow.length ? pendShow.map(esc).join("; ") : "ninguno"}</dd>
+      <dt>Hallazgos sin explicar</dt><dd>${residuoShow.length ? residuoShow.map(esc).join("; ") : "ninguno"}</dd>
       <dt>Investigación profunda</dt><dd>${dr ? (dr.ok ? `activada (${esc(triggers.join(", "))}): ${plural(dr.table.length, "candidato", "candidatos")}, abajo` : "activada, sin completar: " + esc(dr.why)) : "no hizo falta: ningún criterio de disparo"}</dd>
-      <dt>Prueba clave</dt><dd>${kt.ok ? `${esc(kt.prueba)} para ${esc(kt.entidad)}: de ${kt.pre}% a ${kt.res.postPos}% si positiva y ${kt.res.postNeg}% si negativa` : esc(kt.why)}</dd>
+      <dt>Prueba clave</dt><dd>${ktShow}</dd>
       <dt>Fármacos e interacciones</dt><dd>${lab.list.length ? `${lab.labels.size} fichas oficiales consultadas, ${plural(lab.inter.length, "interacción documentada", "interacciones documentadas")}${(st.polifarmacia || []).length ? `; ${st.polifarmacia.length} más sugeridas por el modelo` : ""}` : "sin fármacos"}</dd>
       <dt>Exposiciones</dt><dd>${esc(st.exposiciones || "no reportado")}</dd>
       <dt>Estado funcional</dt><dd>${esc(st.funcional || "no reportado")}</dd>
       <dt>Metas de atención</dt><dd>${esc(st.metas_atencion || "no reportado")}</dd>
       <dt>Criterio paliativo</dt><dd>${st.paliativo?.activado ? "activado: " + esc(st.paliativo.motivo || "") + ". Conviene plantear en paralelo el plan de confort." : "no activado" + (st.paliativo?.motivo ? ": " + esc(st.paliativo.motivo) : "")}</dd>
       <dt>Consejo de revisión</dt><dd>${councilLine(rv)}</dd>
+      <dt>Dosis y metas</dt><dd>${rv.locked.length ? `${plural(rv.locked.length, "dosis o meta sin cita marcada", "dosis o metas sin cita marcadas")} «verificar en guía/IPP» por la página` : "todas citadas o ya marcadas para verificar"}</dd>
       <dt>Citas</dt><dd>${an.gate.used.length} verificadas contra PubMed${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}</dd>
       <dt>Capacidad</dt><dd>${cap.level === "full" ? "completa" : (cap.level === "low" ? "baja: " : "reducida: ") + esc(cap.facts.join(" "))}</dd>
       <dt>Consultas a la IA</dt><dd>${plural(client.stats.calls, "nueva", "nuevas")}${client.stats.cached ? `, ${plural(client.stats.cached, "reutilizada", "reutilizadas")} de un análisis idéntico de las últimas 24 h` : ""}</dd>

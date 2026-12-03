@@ -6,6 +6,9 @@ import { isPatientClaim, calibrationCheck } from "../js/verify.js";
 import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { drugsFromText } from "../js/dict.js";
+import { patternSearches, patternKeyTest, caseSignals } from "../js/patterns.js";
+import { doseLock } from "../js/verify.js";
+import { parseJSONLoose } from "../js/ai.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor, parsePubmedXML } from "../js/sources.js";
@@ -173,11 +176,14 @@ await t("Tareas: el revisor usa otro modelo que el redactor", async () => {
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: b }), env)).json();
   assert.equal(j.task, "verify"); assert.notEqual(models[0], "openai/gpt-oss-120b"); assert.equal(j.content, "{}");
 });
-await t("Gemini y Mistral entran como revisores con sus claves", async () => {
+await t("Gemini revisa con su clave; Kimi (Workers AI) revisa sin clave extra", async () => {
   const urls = []; globalThis.fetch = async u => { urls.push(u); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
-  const e2 = { ...env, GEMINI_API_KEY: "G", MISTRAL_API_KEY: "M" };
-  for (const task of ["council_b", "council_d"]) await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "u" }] }) }), e2);
-  const chats = urls.filter(u => /chat\/completions/.test(u)); assert.match(chats[0], /generativelanguage/); assert.match(chats[1], /mistral/);
+  const used = []; const AI = { run: async m => { used.push(m); return { response: "{}" }; } };
+  const e2 = { ...env, GEMINI_API_KEY: "G", AI };
+  const b = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", messages: [{ role: "user", content: "u" }] }) }), e2)).json();
+  assert.match(urls[0], /generativelanguage/); assert.equal(b.provider, "gemini");
+  const d = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_d", messages: [{ role: "user", content: "u" }] }) }), e2)).json();
+  assert.equal(d.provider, "cloudflare"); assert.match(used[0], /kimi/);
   const h = await (await worker.fetch(req("/api/health"), e2)).json(); assert.ok(h.tasks.council_e.length && h.tasks.council_b[0].startsWith("gemini"));
 });
 await t("IA de Cloudflare: respaldo sin clave cuando lo demás se satura", async () => {
@@ -299,14 +305,16 @@ await t("Frases «» y cifras deben estar en el resumen del artículo", () => {
 
 
 console.log("Versión 1.7 (consejo)");
-await t("El Worker tiene revisores de otras familias distintas al redactor", async () => {
-  const models = []; globalThis.fetch = async (u, o) => { models.push(JSON.parse(o.body).model); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
-  _resetGhCache();
-  for (const task of ["council_b", "council_c", "council_d"]) {
-    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G", MISTRAL_API_KEY: "M", GITHUB_MODELS_TOKEN: "t" })).json();
-    assert.equal(j.task, task);
+await t("El Worker tiene seis revisores de familias distintas entre sí y distintas al redactor", async () => {
+  globalThis.fetch = async (u, o) => new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "{}" } }] }), { status: 200 });
+  const AI = { run: async () => ({ response: "{}" }) };
+  const models = [];
+  for (const task of ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"]) {
+    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task, messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G", AI })).json();
+    assert.equal(j.task, task); models.push(j.model);
   }
-  assert.ok(models.every(m => m !== "openai/gpt-oss-120b")); assert.equal(new Set(models).size, 3);
+  const fam = m => (String(m).match(/qwen|gemini|deepseek|kimi|nemotron|gpt-oss-20b/) || [m])[0];
+  assert.equal(new Set(models.map(fam)).size, 6, models.join()); assert.ok(!models.includes("openai/gpt-oss-120b"));
 });
 await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () => {
   globalThis.fetch = async (u, o) => new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "ok" } }] }), { status: 200 });
@@ -319,12 +327,11 @@ await t("Un quinto revisor se agrega solo con la variable PROVIDERS", async () =
 await t("Si un modelo gratuito ya no existe, el consejo pasa al siguiente", async () => {
   _resetFreeCache(); let n = 0;
   globalThis.fetch = async (u, o) => {
-    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [{ id: "deepseek/a:free", pricing: { prompt: "0", completion: "0" } }, { id: "z-ai/glm-b:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
+    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [{ id: "nvidia/nemotron-a:free", pricing: { prompt: "0", completion: "0" } }, { id: "z-ai/glm-b:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 });
     n++; return n === 1 ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); };
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "x" }] }) }), env)).json();
   assert.equal(j.content, "ok"); assert.equal(n, 2);
 });
-
 console.log("Versión 1.9");
 await t("HPO: toma el nombre aunque la respuesta traiga id y nombre", async () => {
   const src = createSources({ parseXML: null, getText: async () => JSON.stringify([1, ["HP:0003074"], null, [["HP:0003074", "Hyperglycemia"]]]) });
@@ -349,15 +356,15 @@ await t("Worker: elige solo modelos que hoy son gratis en OpenRouter, por famili
   };
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_e", messages: [{ role: "user", content: "u" }] }) }), env)).json();
   assert.match(sent[0], /:free$/); assert.notEqual(sent[0], "deepseek/deepseek-chat-v3"); // solo modelos gratuitos
-  const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(h.tasks.council_e.some(x => /glm-5-air:free/.test(x))); assert.ok(!h.tasks.council_e.some(x => /chat-v3\)/.test(x)));
+  const h = await (await worker.fetch(req("/api/health"), env)).json(); assert.ok(h.tasks.council_d.some(x => /glm-5-air:free/.test(x))); assert.ok(!Object.values(h.tasks).flat().some(x => /chat-v3\)/.test(x)));
 });
-await t("Worker: GPT de GitHub Models solo recibe consultas cortas", async () => {
-  const urls = []; globalThis.fetch = async u => { urls.push(String(u)); return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
-  const e2 = { ...env, GITHUB_MODELS_TOKEN: "ghp" };
-  await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x".repeat(20000) }] }) }), e2);
-  assert.match(urls.at(-1), /models\.github\.ai/);
-  const r = await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", messages: [{ role: "user", content: "x".repeat(30000) }] }) }), e2);
-  assert.match(urls.at(-1), /groq/); // el texto largo no se manda a GitHub: va directo a GPT-OSS 20B en Groq
+await t("Worker: Workers AI entrega texto en cualquiera de sus formatos y sin el razonamiento <think>", async () => {
+  globalThis.fetch = async () => new Response("{}", { status: 429 });
+  const forms = [{ response: "<think>razono</think>{\"a\":1}" }, { choices: [{ message: { content: "{\"a\":1}" } }] }, { output: [{ content: [{ type: "output_text", text: "{\"a\":1}" }] }] }];
+  for (const f of forms) {
+    const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI: { run: async () => f } })).json();
+    assert.equal(j.content, '{"a":1}');
+  }
 });
 await t("Worker: informa qué proveedores fallaron antes", async () => {
   globalThis.fetch = async u => String(u).includes("groq") ? new Response(JSON.stringify({ error: { message: "Request too large" } }), { status: 413 }) : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
@@ -393,9 +400,8 @@ await t("Worker: sin modelo gratuito de la familia, el revisor toma otra familia
     { id: "qwen/qwen-x:free", pricing: { prompt: "0", completion: "0" } }, { id: "nvidia/nemotron-y:free", pricing: { prompt: "0", completion: "0" } },
     { id: "cohere/command-z:free", pricing: { prompt: "0", completion: "0" } }] }), { status: 200 }) : new Response("{}", { status: 500 });
   const h = await (await worker.fetch(req("/api/health"), env)).json();
-  assert.match(h.tasks.council_d[0], /nemotron-y:free/); assert.match(h.tasks.council_e[0], /command-z:free/); assert.equal(h.openrouter_free_ids.length, 3);
+  assert.match(h.tasks.council_e[0], /nemotron-y:free/); assert.match(h.tasks.council_d[0], /command-z:free/); assert.equal(h.openrouter_free_ids.length, 3);
 });
-
 await t("Worker: descarta modelos de música, diminutos y prefiere los grandes (lista real de hoy)", async () => {
   _resetFreeCache();
   const real = ["google/lyria-3-pro-preview", "google/lyria-3-clip-preview", "baidu/ernie-5.5-flash-preview:free", "scaledown/toolcall:free", "nvidia/nemotron-3.5-super-vl:free",
@@ -405,23 +411,17 @@ await t("Worker: descarta modelos de música, diminutos y prefiere los grandes (
   const h = await (await worker.fetch(req("/api/health"), env)).json();
   assert.ok(!h.openrouter_free_ids.some(x => /lyria|toolcall|lfm|flint|nano/.test(x)), h.openrouter_free_ids.join());
   assert.equal(h.openrouter_free_ids[0], "nvidia/nemotron-3-ultra-550b-a55b:free");
-  assert.match(h.tasks.council_d[0], /nemotron-3-ultra/); assert.ok(!/lyria/.test(h.tasks.council_e[0]) && !/nemotron-3-ultra/.test(h.tasks.council_e[0]), h.tasks.council_e[0]);
+  assert.match(h.tasks.council_e[0], /nemotron-3-ultra/); assert.ok(!/lyria/.test(h.tasks.council_d[0]) && !/nemotron-3-ultra/.test(h.tasks.council_d[0]), h.tasks.council_d[0]);
   assert.ok(h.tasks.council_b.some(x => /gemma-4-31b/.test(x)));
 });
 
-await t("Worker: DeepSeek R1 y Microsoft desde el catálogo de GitHub, con consulta corta y más espacio para razonar", async () => {
-  _resetGhCache(); const sent = [];
-  globalThis.fetch = async (u, o) => {
-    if (String(u).includes("catalog/models")) return new Response(JSON.stringify([{ id: "deepseek/DeepSeek-R1-0528" }, { id: "deepseek/DeepSeek-V3-0324" }, { id: "microsoft/MAI-DS-R1" }, { id: "microsoft/Phi-4" }, { id: "openai/text-embedding-3-small" }]), { status: 200 });
-    if (String(u).includes("/api/v1/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
-    const b = JSON.parse(o.body); sent.push([b.model, b.max_tokens]); return new Response(JSON.stringify({ choices: [{ message: { content: "<think>razono</think>{}" } }] }), { status: 200 });
-  };
-  const e2 = { ...env, GITHUB_MODELS_TOKEN: "t" };
-  const h = await (await worker.fetch(req("/api/health"), e2)).json();
-  assert.match(h.tasks.council_c[0], /DeepSeek-R1-0528/); assert.match(h.tasks.council_e[0], /MAI-DS-R1/);
-  assert.ok(h.compact_tasks.includes("council_c") && h.compact_tasks.includes("council_e") && h.compact_tasks.includes("council_f") && !h.compact_tasks.includes("verify"));
-  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", max_tokens: 1500, messages: [{ role: "user", content: "x" }] }) }), e2)).json();
-  assert.deepEqual(sent[0], ["deepseek/DeepSeek-R1-0528", 4000]); assert.equal(j.content, "{}");
+await t("Worker: DeepSeek en Workers AI revisa con el texto completo (ya no hay versión corta por GitHub)", async () => {
+  globalThis.fetch = async () => new Response("{}", { status: 500 });
+  const used = []; const AI = { run: async (m, i) => { used.push([m, i.max_tokens]); return { response: "{}" }; } };
+  const h = await (await worker.fetch(req("/api/health"), { ...env, AI })).json();
+  assert.match(h.tasks.council_c[0], /deepseek-v4/); assert.deepEqual(h.compact_tasks, []);
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", max_tokens: 1500, messages: [{ role: "user", content: "x".repeat(40000) }] }) }), { ...env, AI })).json();
+  assert.equal(j.content, "{}"); assert.match(used[0][0], /deepseek-v4-flash/);
 });
 await t("Worker: sin token de GitHub, el revisor 3 cae a la IA de Cloudflare", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 500 });
@@ -436,7 +436,8 @@ await t("Worker: el revisor salta el modelo que redactó y pasa al siguiente", a
 });
 await t("Worker: explica un 200 vacío o no JSON y rescata el JSON del razonamiento", async () => {
   let n = 0; globalThis.fetch = async () => { n++; return n === 1 ? new Response("OK ", { status: 200 }) : new Response(JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "", reasoning: "pienso... {\"problemas\": []}" } }] }), { status: 200 }); };
-  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", json: true, messages: [{ role: "user", content: "x" }] }) }), { ...env, GITHUB_MODELS_TOKEN: "t" })).json();
+  const two = JSON.stringify({ council_f: [{ name: "groq", url: "https://api.groq.com/openai/v1/chat/completions", key: "GROQ_API_KEY", model: "a", extra: {} }, { name: "groq", url: "https://api.groq.com/openai/v1/chat/completions", key: "GROQ_API_KEY", model: "b", extra: {} }] });
+  const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", json: true, messages: [{ role: "user", content: "x" }] }) }), { ...env, PROVIDERS: two })).json();
   assert.equal(j.content, '{"problemas": []}'); assert.match(j.fallbacks[0], /no es JSON: «OK »/);
   globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "", reasoning: "pienso sin terminar" } }] }), { status: 200 });
   const k = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_f", json: true, messages: [{ role: "user", content: "x" }] }) }), { ...env, GITHUB_MODELS_TOKEN: "t" })).json();
@@ -450,7 +451,7 @@ await t("Consejo: las alarmas a vigilar (## 7) no son 'dato inventado'", () => {
 await t("Worker: Gemini saturado (503) se reintenta una vez antes de pasar al siguiente", async () => {
   let n = 0; globalThis.fetch = async u => { if (!/chat\/completions/.test(String(u))) return new Response("{}", { status: 500 }); n++; return n === 1 ? new Response("{}", { status: 503 }) : new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 }); };
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_b", messages: [{ role: "user", content: "x" }] }) }), { ...env, GEMINI_API_KEY: "G" })).json();
-  assert.equal(j.model || "gemini-flash-latest", "gemini-flash-latest"); assert.equal(n, 2);
+  assert.equal(j.model || "gemini-flash-lite-latest", "gemini-flash-lite-latest"); assert.equal(n, 2); // el primero de Google en el consejo ahora es Flash-Lite
 });
 
 await t("Corrección de una fila de tabla completa: no se duplica ni rompe la tabla", () => {
@@ -572,6 +573,36 @@ await t("Calibración: el diferencial no puede ir ordenado al revés de su confi
 });
 await t("Texto: «63 a ños» se muestra como «63 años»", () => {
   assert.ok(renderMarkdown("Mujer de 63 a ños con DM2.").includes("63 años"));
+});
+
+console.log("Versión 3.6");
+const CASO_REAL = `Mujer de 63 años, internada por descontrol glucémico. DM2 de 15 años de evolución, HTA, dislipidemia.
+Glucosa 342 mg/dL, HbA1c 11.8% (hace 8 meses 7.4%), Na 133, K 4.1, creatinina 0.9 mg/dL, BUN 18. AST 48, ALT 52, plaquetas 210 000.
+Fosfatasa alcalina 310 U/L, GGT 280 U/L, bilirrubina total 1.9 mg/dL. Lipasa normal. Cetonuria negativa.
+Refiere pérdida de 7 kg en 3 meses, dolor epigástrico vago y heces claras ocasionales.
+Medicamentos: metformina 850 mg c/12 h, glimepirida 4 mg/día, losartán 50 mg/día, atorvastatina 20 mg/día, omeprazol 20 mg/día.`;
+await t("Patrones: el caso real dispara cáncer de páncreas, colestasis y estándar ADA, sin IA", () => {
+  const ids = patternSearches(CASO_REAL).map(p => p.id);
+  for (const x of ["dm-pancreas", "colestasis-masa", "colestasis", "ada"]) assert.ok(ids.includes(x), ids.join());
+  assert.ok(!ids.includes("cad-ehh") && !ids.includes("pancreatitis"), ids.join()); // cetonuria negativa, lipasa normal
+  assert.equal(patternSearches(CASO_REAL)[0].prioridad, 1);
+  assert.match(patternKeyTest(CASO_REAL).prueba, /protocolo de páncreas/);
+  assert.equal(patternSearches("Hombre de 40 años con faringitis de 3 días.").length, 0);
+});
+await t("Patrones: no se busca con el texto crudo del caso", () => {
+  for (const p of patternSearches(CASO_REAL)) assert.ok(!/Mujer|años|internada/.test(p.consulta), p.consulta);
+});
+await t("JSON cortado por falta de espacio: se rescata lo que llegó", () => {
+  const j = parseJSONLoose('{"resumen":"x","diferencial":[{"entidad":"A","prueba":"TC"},{"entidad":"B","prue');
+  assert.equal(j.resumen, "x"); assert.equal(j.diferencial[0].entidad, "A");
+  assert.throws(() => parseJSONLoose("sin json"));
+});
+await t("Candado de dosis: marca dosis y metas nuevas, respeta las del caso", () => {
+  const a = "## 5. Junta\n- Reducir metformina a 500 mg c/12 h.\n## 6. Plan\nMetas: glucemia 110–140 mg/dL.\n- Continuar losartán 50 mg/día.\n- Bilirrubina de 1.9 mg/dL.\n- Iniciar glargina 0.1 U/kg/día [PMID:123].\n## 8. Datos\n- HbA1c 7–8 %";
+  const r = doseLock(a, CASO_REAL);
+  assert.match(r.text, /500 mg c\/12 h \(verificar en guía\/IPP\)/); assert.match(r.text, /110–140 mg\/dL \(verificar/);
+  assert.ok(!/50 mg\/día \(verificar/.test(r.text) && !/1\.9 mg\/dL \(verificar/.test(r.text) && !/0\.1 U\/kg\/día \(verificar/.test(r.text) && !/7–8 % \(verificar/.test(r.text), r.text);
+  assert.equal(r.locked.length, 2);
 });
 
 console.log("Sintaxis");

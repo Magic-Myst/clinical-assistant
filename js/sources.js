@@ -184,6 +184,7 @@ export function createSources({ getText, parseXML }) {
     // Si el filtro dejaría menos de 3 artículos, no se aplica (mejor algo que nada), y se avisa.
     const relaxed = offTopic.length > 0 && arts.length - retracted.length - offTopic.length < 3;
     if (relaxed) offTopic = [];
+    for (const a of arts) a.found = ids.get(a.pmid) || "";
     const kept = arts.filter(a => !a.retracted && !offTopic.includes(a))
       .sort((a, b) => a.rank - b.rank || (+b.year || 0) - (+a.year || 0));
     return { articles: kept, retracted, offTopic, relaxed, log };

@@ -42,20 +42,25 @@ const ghp = (pattern, opts = {}) => ({ name: "github", url: GHM, key: "GITHUB_MO
 const orf = pattern => ({ name: "openrouter", url: OR, key: "OPENROUTER_API_KEY", model: "free:" + pattern, extra: { reasoning: { effort: "low", max_tokens: 1500 } }, minTokens: 6000 });
 const cf = model => ({ name: "cloudflare", key: "AI", model, extra: {}, text: true }); // Workers AI: sin clave, 10,000 "neuronas" diarias
 const CF_LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const CF = { // Workers AI (incluido en Cloudflare, sin clave extra): varias familias para que el consejo no dependa de GitHub ni de Mistral
+  gptoss: "@cf/openai/gpt-oss-120b", gptoss20: "@cf/openai/gpt-oss-20b", qwen: "@cf/qwen/qwen3.8-27b", qwq: "@cf/qwen/qwq-32b",
+  deepseek: "@cf/deepseek-ai/deepseek-v4-flash-0731", deepseek2: "@cf/deepseek-ai/deepseek-v4.1-flash-1017", r1: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+  kimi: "@cf/moonshotai/kimi-k2.6", glm: "@cf/zai-org/glm-4.7-flash", gemma: "@cf/google/gemma-4-26b-a4b-it", nemotron: "@cf/nvidia/nemotron-3-120b-a12b",
+  mistral: "@cf/mistralai/mistral-small-3.1-24b-instruct", scout: "@cf/meta/llama-4-scout-17b-16e-instruct",
+};
 const DEFAULT_PROVIDERS = {
-  // Redactor: primero los más fuertes (Gemini Pro si la clave lo permite, Gemini Flash razonando más); GPT-OSS en Groq
-  // solo cabe con casos cortos (su límite por minuto es bajo).
-  main: [gmp("^gemini-[\\d.]+-pro(?!.*(image|tts|vision))"), { ...gem("gemini-flash-latest"), extra: { reasoning_effort: "medium" } }, groq("openai/gpt-oss-120b", { reasoning_effort: "medium" }),
-    gem("gemini-flash-lite-latest"), orf("deepseek|qwen3|gpt-oss|glm|kimi"), orf("any#0"), or("openrouter/free"), cf(CF_LLAMA)],
-  // Consejo: cada revisor es de una familia distinta y tiene respaldos.
-  verify: [groq("qwen/qwen3.8-27b"), orf("qwen"), or("openrouter/free")],                                     // Qwen (Alibaba)
-  council_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), gmp("^gemini-[\\d.]+-flash(?!.*(lite|image|tts))"), gmp("^gemma-\\d.*-it$"), orf("gemma|gemini")], // Google
-  council_c: [ghp("deepseek-r1", { minTokens: 4000 }), ghm("deepseek/deepseek-r1-0528"), ghp("deepseek-v3"), ghp("llama-4|llama-3\\.3"), gha("DeepSeek-R1", { minTokens: 4000 }), cf(CF_LLAMA)], // DeepSeek R1 (razonamiento)
-  council_d: [mis("mistral-medium-latest"), mis("mistral-small-latest"), orf("mistral"), orf("any#0")],          // Mistral, o cualquier otra familia
-  council_e: [ghp("mai-ds-r1", { minTokens: 4000 }), ghm("microsoft/mai-ds-r1"), ghp("phi-4(?!-mini)"), gha("MAI-DS-R1", { minTokens: 4000 }), gha("Phi-4"), orf("any#1"), or("openrouter/free")], // Microsoft, o la familia libre que haya
-  council_f: [ghm("openai/gpt-4.1"), groq("openai/gpt-oss-20b"), ghm("openai/gpt-4o")],                         // OpenAI: GPT-4.1 o, si GitHub no responde, GPT-OSS 20B
-  vision_a: [groq("qwen/qwen3.8-27b"), mis("mistral-medium-latest"), groq("meta-models/muse-spark-open")],
-  vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), ghm("openai/gpt-4.1"), or("openrouter/free")],
+  // Redactor: Gemini Flash razonando; GPT-OSS 120B en Groq y en Workers AI; luego DeepSeek y los gratuitos.
+  main: [{ ...gem("gemini-flash-latest"), extra: { reasoning_effort: "medium" } }, groq("openai/gpt-oss-120b", { reasoning_effort: "medium" }), cf(CF.gptoss),
+    cf(CF.deepseek), gem("gemini-flash-lite-latest"), orf("deepseek|qwen3|gpt-oss|glm|kimi"), or("openrouter/free"), cf(CF_LLAMA)],
+  // Consejo: cada revisor de una familia distinta, cada uno con respaldos que no dependen de GitHub ni de Mistral.
+  verify: [groq("qwen/qwen3.8-27b"), cf(CF.qwen), cf(CF.qwq), orf("qwen")],                                        // Qwen (Alibaba)
+  council_b: [gem("gemini-flash-lite-latest"), gem("gemini-flash-latest"), cf(CF.gemma), gmp("^gemma-\\d.*-it$"), orf("gemma|gemini")], // Google
+  council_c: [cf(CF.deepseek), cf(CF.deepseek2), cf(CF.r1), orf("deepseek")],                                     // DeepSeek
+  council_d: [cf(CF.kimi), cf(CF.glm), orf("kimi|glm"), cf(CF.mistral), orf("any#1")],                                             // Moonshot (Kimi) / Zhipu (GLM)
+  council_e: [cf(CF.nemotron), cf(CF.mistral), orf("nemotron|mistral"), orf("any#0")],                               // NVIDIA / Mistral
+  council_f: [groq("openai/gpt-oss-20b"), cf(CF.gptoss20), cf(CF.scout), cf(CF_LLAMA)],                             // OpenAI GPT-OSS / Meta
+  vision_a: [groq("qwen/qwen3.8-27b"), groq("meta-models/muse-spark-open"), or("openrouter/free")],
+  vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), or("openrouter/free")],
 };
 
 // Lista de modelos gratuitos de OpenRouter, consultada cada 6 horas (es pública, no gasta cuota).
@@ -219,9 +224,12 @@ function cleanContent(c, budget) {
 async function callProvider(p, env, body) {
   if (p.name === "cloudflare") { // IA incluida en Cloudflare: se llama por el enlace, no por internet
     try {
-      const out = await env.AI.run(p.model, { messages: body.messages, max_tokens: body.max_tokens, temperature: body.temperature });
-      let content = out?.response ?? out?.choices?.[0]?.message?.content ?? "";
+      const out = await env.AI.run(p.model, { messages: body.messages, max_tokens: Math.min(body.max_tokens || 2500, 8000), temperature: body.temperature });
+      // Los modelos de Workers AI devuelven el texto en formatos distintos (response, choices, output de la API de respuestas).
+      let content = out?.response ?? out?.choices?.[0]?.message?.content ?? out?.output_text
+        ?? (Array.isArray(out?.output) ? out.output.flatMap(o => o?.content || []).map(c => c?.text || "").join("") : "") ?? "";
       if (typeof content !== "string") content = JSON.stringify(content);
+      content = content.replace(/<think>[\s\S]*?<\/think>\s*/g, "").trim(); // los que razonan en voz alta
       return { status: content ? 200 : 502, data: { model: p.model, choices: [{ message: { content }, finish_reason: out?.choices?.[0]?.finish_reason || null }], usage: out?.usage || null }, wait: null };
     } catch (e) {
       const msg = String(e?.message || e); return { status: /limit|neuron|quota|429/i.test(msg) ? 429 : 502, data: { error: { message: msg } }, wait: null };
@@ -325,7 +333,7 @@ export default {
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.16", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.17", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

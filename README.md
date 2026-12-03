@@ -205,6 +205,14 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.6 (Worker 1.17)
+- **Evidencia sin depender de la IA:** la página detecta por código los patrones clínicos del caso (diabetes que empeora con pérdida de peso, colestasis, obstrucción biliar, diabetes descontrolada, crisis hiperglucémica, pérdida de peso, hígado graso, ERC, pancreatitis, sulfonilurea en adulto mayor, dislipidemia). Para cada uno lanza búsquedas de PubMed ya probadas, incluido el Estándar de Atención de la ADA. Nunca se busca con el texto crudo del caso.
+- Pertinencia más estricta: sin términos definidos, un artículo debe mencionar al menos dos palabras clave de su búsqueda. Los artículos que pasan al análisis se reparten por turnos entre las búsquedas.
+- La estructura del caso tiene más espacio. Si el JSON llega cortado, se rescata lo que alcanzó a llegar.
+- Ficha completa aunque la estructura falle: los datos pendientes, los hallazgos sin explicar y la prueba clave se toman del análisis revisado o del patrón detectado.
+- Candado de dosis y metas: toda dosis o meta numérica nueva en junta, plan o curso sin cita recibe «(verificar en guía/IPP)» por código.
+- Worker 1.17: el consejo usa Workers AI (DeepSeek V4, Kimi K2.6, GLM 4.7, Nemotron 3, Gemma 4, Mistral Small, GPT-OSS, Llama 4) en lugar de GitHub Models, que no responde. El redactor ya no intenta Gemini Pro, que daba 404.
+
 ### 3.5
 - Corregido un error de clasificación que venía desde versiones antiguas: las revisiones narrativas y los reportes de caso salían como "Otro diseño, sin clasificar". Además, las guías y consensos que PubMed indexa como "Review" se reconocen por el título.
 - Las frases que cita la revisión automática ya no se cortan a la mitad de un número, así que corregirlas no deja basura en el texto, como "(PMID …).78])".

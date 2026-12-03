@@ -209,3 +209,36 @@ export function isPatientClaim(p, analysis = "") {
   if (sec === 2) return claimLike;
   return true;
 }
+
+// Candado de dosis y metas numéricas (regla del skill: "look up, don't guess").
+// En junta, plan y curso esperado, toda dosis o meta con número que no tenga cita (PMID / ficha) ni marca de
+// verificación recibe "(verificar en guía/IPP)". Se respetan los datos que ya venían en el caso.
+const DOSE = /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|g|UI|U|unidades)(?:\s*\/\s*(?:kg|d[ií]a|h))?(?:\s*(?:c\/\s*\d+\s*h|cada\s+\d+\s*h(?:oras)?|al\s+d[ií]a|\/d[ií]a|diarios?))?\b/gi;
+const TARGET = /\b\d+(?:[.,]\d+)?\s*[–-]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%)(?:\s*\([^)]{0,30}\))?/gi;
+export function doseLock(analysis, caseText = "") {
+  const out = []; const locked = [];
+  const caseF = String(caseText).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ");
+  let sec = 0;
+  for (const line of String(analysis).split("\n")) {
+    const h = line.match(/^#{1,3}\s*(\d+)\b/); if (h) sec = +h[1];
+    if (![5, 6, 7].includes(sec) || /verificar en gu[ií]a|PMID|ficha (?:FDA|oficial)/i.test(line)) { out.push(line); continue; }
+    let l = line;
+    const marks = [];
+    for (const re of [TARGET, DOSE]) for (const m of line.matchAll(re)) {
+      const ctx = line.slice(Math.max(0, m.index - 40), m.index).toLowerCase();
+      if (re === DOSE && !/(iniciar|inicio|dosis|reducir|reduce|aumentar|subir|bajar|ajustar|administrar|dar|a\s*$|con\s*$|insulina|metformina|\w+(ina|ida|ol|an|il|ona|ato)\s*$)/i.test(ctx)) continue;
+      // Dato del propio caso: la misma cifra con su unidad ya está en el caso (850 mg no cubre 50 mg),
+      // y en una dosis, además, sin verbo de cambio (reducir a 500 mg es una indicación nueva).
+      const num = m[0].match(/^\d+(?:[.,]\d+)?/)[0], unit = (m[0].slice(num.length).trim().match(/^[a-zµ%]+/i) || [""])[0].toLowerCase();
+      const inCase = new RegExp(`(?:^|[^0-9.,])${num.replace(".", "\\.")}\\s*${unit}`).test(caseF);
+      const change = /(reducir|reduce|aumentar|subir|bajar|ajustar|iniciar|cambiar)\b[^.;]*$/i.test(ctx);
+      if (inCase && !change) continue;
+      marks.push({ end: m.index + m[0].length, txt: m[0] });
+    }
+    for (const mk of marks.sort((a, b) => b.end - a.end).filter((x, i, arr) => arr.findIndex(y => y.end === x.end) === i)) {
+      l = l.slice(0, mk.end) + " (verificar en guía/IPP)" + l.slice(mk.end); locked.push(mk.txt);
+    }
+    out.push(l);
+  }
+  return { text: out.join("\n"), locked };
+}

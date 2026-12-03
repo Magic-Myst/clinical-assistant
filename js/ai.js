@@ -137,6 +137,34 @@ export function createClient(getSettings, memory = createMemory()) {
 export function parseJSONLoose(text) {
   const t = String(text).replace(/```(?:json)?/gi, "");
   const a = t.indexOf("{"), b = t.lastIndexOf("}");
-  if (a < 0 || b <= a) throw new Error("La IA no devolvió el formato esperado.");
-  return JSON.parse(t.slice(a, b + 1));
+  if (a < 0) throw new Error("La IA no devolvió el formato esperado.");
+  if (b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* se intenta reparar abajo */ } }
+  const fixed = repairJSON(t.slice(a));
+  if (fixed) return fixed;
+  throw new Error("La IA no devolvió el formato esperado.");
+}
+
+// Repara un JSON cortado por falta de espacio: descarta el último elemento incompleto y cierra lo abierto.
+export function repairJSON(t) {
+  let inStr = false, esc = false; const stack = []; let lastSafe = -1;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === "{" || c === "[") stack.push(c);
+    else if (c === "}" || c === "]") { stack.pop(); if (!stack.length) { try { return JSON.parse(t.slice(0, i + 1)); } catch { return null; } } }
+    if (!inStr && (c === "," || c === "{" || c === "[")) lastSafe = i;
+  }
+  // Cortado: volver al último punto seguro (antes de una coma o justo después de una apertura) y cerrar.
+  for (let cut = lastSafe; cut > 0; cut = t.lastIndexOf(",", cut - 1)) {
+    let head = t.slice(0, t[cut] === "," ? cut : cut + 1);
+    const st = []; let s2 = false, e2 = false;
+    for (const c of head) { if (s2) { if (e2) e2 = false; else if (c === "\\") e2 = true; else if (c === '"') s2 = false; continue; }
+      if (c === '"') s2 = true; else if (c === "{" || c === "[") st.push(c); else if (c === "}" || c === "]") st.pop(); }
+    if (s2) continue;
+    head = head.replace(/,\s*$/, "").replace(/:\s*$/, ": null");
+    const close = st.reverse().map(c => c === "{" ? "}" : "]").join("");
+    try { return JSON.parse(head + close); } catch { /* probar un punto anterior */ }
+  }
+  return null;
 }
