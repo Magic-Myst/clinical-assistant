@@ -1,0 +1,20 @@
+name: Explorar fuentes de México (temporal)
+on: workflow_dispatch
+jobs:
+  explorar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Páginas de índice
+        run: |
+          set +e
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
+          mkdir -p out
+          curl -sL -A "$UA" -m 60 -o out/imss.html "https://www.imss.gob.mx/profesionales-salud/cuadros-basicos/medicamentos"; echo "imss $?"; ls -la out/imss.html
+          grep -oiE 'href="[^"]+\.pdf"' out/imss.html | head -60
+          curl -sL -A "$UA" -m 60 -o out/csg.html "http://www.csg.gob.mx/Compendio/CNIS/cnis.html"; echo "csg $?"; ls -la out/csg.html; grep -oiE 'href="[^"]+"' out/csg.html | head -60
+          curl -sL -A "$UA" -m 60 -c out/cookies -o out/cofepris.html "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/default.aspx"; echo "cofepris $?"; ls -la out/cofepris.html
+          head -c 6000 out/cofepris.html; echo; grep -oiE '(src|href|action)="[^"]+"' out/cofepris.html | head -60
+          grep -oiE '<(input|select)[^>]+>' out/cofepris.html | head -40
+          curl -sL -A "$UA" -m 60 -o out/g5.pdf "https://www.imss.gob.mx/sites/all/statics/pdf/cuadros-basicos/Grupo-N5-Endocrinologia-y-Metabolismo-R.pdf"; echo "pdf $?"; ls -la out/g5.pdf; file out/g5.pdf
+      - uses: actions/upload-artifact@v4
+        with: { name: fuentes, path: out }
