@@ -69,7 +69,16 @@ export function applyFixes(text, fixes) {
       const tail = norm(rep.slice(rep.length - k)), head = norm(after.slice(0, k));
       if (tail && tail === head) { after = after.slice(k); break; }
     }
-    out = out.slice(0, pos.start) + (rep ? `⟦FIX⟧${rep}⟦/FIX⟧` : "⟦DEL⟧") + after;
+    // Si el reemplazo es la línea completa (p. ej. una fila de tabla), el resto de la línea original ya viene dentro: se quita.
+    const eol = after.indexOf("\n"), rest = eol === -1 ? after : after.slice(0, eol);
+    const fullRow = /^\s*\|/.test(rep) && /\|\s*$/.test(rep) && (rep.match(/\|/g) || []).length >= 3;
+    if (rest.trim() && (fullRow || (rest.trim().length >= 8 && rep.includes("|") && norm(rep).includes(norm(rest).slice(0, Math.min(40, norm(rest).length)))))) after = eol === -1 ? "" : after.slice(eol);
+    // Si la cita empezó después del "|" inicial de la fila, ese "|" ya está en el texto: no se repite.
+    let start = pos.start;
+    if (fullRow) { const lineStart = out.lastIndexOf("\n", start - 1) + 1; if (/^\s*\|?\s*$/.test(out.slice(lineStart, start))) start = lineStart; }
+    // En una fila de tabla la marca va dentro de la primera celda, para no romper la tabla.
+    const marked = !rep ? "⟦DEL⟧" : (rep.match(/\|/g) || []).length >= 3 ? rep.replace(/^(\s*\|?\s*)([^|]+)/, "$1⟦FIX⟧$2⟦/FIX⟧") : `⟦FIX⟧${rep}⟦/FIX⟧`;
+    out = out.slice(0, typeof start === "number" ? start : pos.start) + marked + after;
     applied.push(f);
   }
   return { text: out, applied, notFound };

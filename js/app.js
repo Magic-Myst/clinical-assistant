@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=2.8";
-import { createClient, parseJSONLoose } from "./ai.js?v=2.8";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.8";
-import * as P from "./prompts.js?v=2.8";
-import { deidentify } from "./deid.js?v=2.8";
-import { translateQuery, looksSpanish } from "./dict.js?v=2.8";
-import { citationGate, renderMarkdown } from "./markdown.js?v=2.8";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=2.8";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.8";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.8";
-import { shrinkImage } from "./images.js?v=2.8";
-export const APP_VERSION = "2.8";
+import { loadSettings, saveSettings } from "./config.js?v=2.9";
+import { createClient, parseJSONLoose } from "./ai.js?v=2.9";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.9";
+import * as P from "./prompts.js?v=2.9";
+import { deidentify } from "./deid.js?v=2.9";
+import { translateQuery, looksSpanish } from "./dict.js?v=2.9";
+import { citationGate, renderMarkdown } from "./markdown.js?v=2.9";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=2.9";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.9";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.9";
+import { shrinkImage } from "./images.js?v=2.9";
+export const APP_VERSION = "2.9";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -524,9 +524,21 @@ $("caso-btn").onclick = async () => {
     s.start(2);
     const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 2400,
       user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") + (memo ? "\n\n" + memo : "") }, wait(2));
-    let st;
-    try { st = parseJSONLoose(r1.content); }
-    catch { st = { resumen: di.text.slice(0, 1200), diferencial: [], bisagras: [], residuo: [], busquedas: [], preguntas: [] }; }
+    let st = null;
+    try { st = parseJSONLoose(r1.content); } catch { /* se reintenta abajo */ }
+    // Si la estructura llegó cortada o vacía (sin diferencial o sin fármacos cuando el caso los menciona), se pide otra vez
+    // a otro modelo y con más espacio: sin esta fase se pierden fármacos, interacciones, prueba clave y datos pendientes.
+    const mentionsDrugs = /\b\d+\s*mg\b|metformina|insulina|estatina|omeprazol|losart|enalapril|glimepirida|aspirina/i.test(di.text);
+    if (!st || !(st.diferencial || []).length || (mentionsDrugs && !(st.farmacos || []).length)) {
+      s.note(2, "la estructura llegó incompleta, se pide de nuevo");
+      try {
+        const r1b = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 4000, avoid: r1.model,
+          user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") + (memo ? "\n\n" + memo : "") }, wait(2));
+        const st2 = parseJSONLoose(r1b.content);
+        if ((st2.diferencial || []).length >= (st?.diferencial || []).length) st = st2;
+      } catch { /* se queda con lo que haya */ }
+    }
+    st = st || { resumen: di.text.slice(0, 1200), diferencial: [], bisagras: [], residuo: [], busquedas: [], preguntas: [] };
     const pendientes = (st.bisagras || []).filter(b => /PEND|INOBT/i.test(b.estado || ""));
     s.done(2, `${plural((st.diferencial || []).length, "hipótesis", "hipótesis")}, ${plural(pendientes.length, "dato pendiente", "datos pendientes")}`);
 
@@ -650,7 +662,7 @@ $("caso-btn").onclick = async () => {
     out.hidden = false;
     out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
       <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</strong></summary>
-      ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Apartados por no mencionar los términos clave o por ser de otra población (embarazo, pediatría): ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
+      ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Apartados por no mencionar los términos clave o por ser de otra población (embarazo, pediatría, animales): ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
       ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
     $("caso-seguimiento").hidden = false; $("seg-resultado").hidden = true; $("seg-texto").value = "";
     out.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -688,7 +700,8 @@ function populationFilter(ev, text) {
   const age = +((text.match(/(\d{1,3})\s*años/i) || [])[1] || NaN);
   const adult = !(age < 18) && !/\b(niñ[oa]|lactante|neonat|pedi[aá]tric|adolescente)/i.test(text);
   const bad = a => { const t = (a.title || "").toLowerCase();
-    return (!pregnant && /gestational|pregnan|pregnancy|obstetric|preeclampsia|postpartum/.test(t)) || (adult && /\b(children|child|pediatric|paediatric|infant|neonat|adolescent)/.test(t)); };
+    return (!pregnant && /gestational|pregnan|pregnancy|obstetric|preeclampsia|postpartum/.test(t)) || (adult && /\b(children|child|pediatric|paediatric|infant|neonat|adolescent)/.test(t))
+      || /\b(mice|mouse|murine|rats?|rodent|in vitro|zebrafish|porcine|canine)\b/.test(t); }; // estudios en animales o in vitro
   const out = ev.articles.filter(bad);
   if (!out.length) return ev;
   return { ...ev, articles: ev.articles.filter(a => !bad(a)), offTopic: [...(ev.offTopic || []), ...out] };

@@ -65,6 +65,7 @@ Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóst
 ## 3. Diagnóstico diferencial
 Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
 Si hay CANDIDATOS DE INVESTIGACIÓN PROFUNDA, cada uno aparece en la tabla o en una línea "Candidato P2c no incluido: [entidad] — razón".
+No menciones el MEMO DE IMAGEN si no hay imágenes.
 Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiado del caso que la descarta»". Si ningún dato del caso la descarta, no la pongas como descartada.
 ## 4. Lo que dice la evidencia
 Viñetas con [PMID:n] y el nivel indicado en la lista (guía, metaanálisis, ECA…). Señala si las guías discrepan entre sí. Señala si el paciente cae fuera de la población estudiada.
@@ -244,4 +245,5 @@ Esta evaluación es una ayuda para el revisor; el juicio definitivo requiere el 
 // Réplica de la junta (P7 del skill): la junta responde cada objeción de una sola voz o pendiente.
 export const REPLICA = `Eres la junta clínica que escribió el ANÁLISIS. El consejo de revisión hizo OBSERVACIONES que solo un revisor señaló o que la página no pudo resolver. Responde cada una con honestidad: si la observación tiene razón, acéptala y da el texto corregido; si no, recházala con un motivo concreto basado en el CASO, los CÁLCULOS o la EVIDENCIA. No defiendas un dato que no esté en el caso. Responde SOLO con JSON válido:
 {"respuestas": [{"id": 1, "decision": "acepto|rechazo", "motivo": "una frase", "reemplazo": "texto corregido que sustituye a la cita (solo si aceptas; vacío para borrarla)"}]}
+Si la objeción es solo que una cifra, meta o recomendación no aparece en la EVIDENCIA recuperada, la corrección es CONSERVAR el contenido clínico y agregar "(verificar en guía/IPP)", no borrarlo ni volverlo vago: una recomendación estándar sin cita en la lista sigue siendo útil para el médico si va marcada. Rechaza las objeciones que confunden una hipótesis o una prueba propuesta con un dato del paciente.
 Una respuesta por observación, con su mismo id. Escribe en español.`;

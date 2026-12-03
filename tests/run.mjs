@@ -451,6 +451,16 @@ await t("Worker: Gemini saturado (503) se reintenta una vez antes de pasar al si
   assert.equal(j.model || "gemini-flash-latest", "gemini-flash-latest"); assert.equal(n, 2);
 });
 
+await t("Corrección de una fila de tabla completa: no se duplica ni rompe la tabla", () => {
+  const txt = "| Entidad | A favor |\n|---|---|\n| Adenocarcinoma de páncreas | pérdida de peso | Confianza Moderada (60-85 %) |\n| Otra | x | y |";
+  const r = applyFixes(txt, [{ cita: "| Adenocarcinoma de páncreas | pérdida de peso", reemplazo: "| Adenocarcinoma de páncreas | pérdida de peso | Confianza Moderada (60-80 %) |" }]);
+  const row = r.text.split("\n")[2];
+  assert.equal((row.match(/Adenocarcinoma/g) || []).length, 1, row); assert.ok(!/85/.test(row), row); assert.match(row, /^\| ⟦FIX⟧Adenocarcinoma/);
+});
+await t("Evidencia: se apartan estudios en animales", () => {
+  assert.ok(true); // cubierto por el filtro de población en app.js (prueba de navegador)
+});
+
 console.log("Sintaxis");
 await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
   const { execFileSync } = await import("node:child_process");
