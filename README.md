@@ -205,6 +205,11 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.17: Biblioteca ordenable y cifras en español
+- Biblioteca: los artículos de PubMed se pueden ordenar por tipo de estudio (como antes), por los más recientes, por los más citados o por los más influyentes para su edad (RCR de NIH iCite).
+- Las "cifras para diapositivas" llegan traducidas al español médico en una sola consulta por búsqueda. Una traducción se acepta solo si conserva exactamente las mismas cifras que el original; si no, se queda en inglés. Debajo de cada traducción se muestra el original. Funciona también en Novedades.
+- Corrección: las cifras ya no se cortaban dentro del paréntesis (antes se perdía el valor de p tras "95% CI …;").
+
 ### 3.16 (Worker 1.23): uso de hoy
 - Ajustes → "Uso de hoy": por modelo, las consultas que salieron bien, las que chocaron con el límite y las que dieron error; los tokens; las neuronas de Cloudflare (estimadas con su tabla de precios); lo que Groq informa que queda; y qué función del consejo cubre cada modelo. El conteo lo lleva el Worker en su caché y es aproximado.
 - NVIDIA (catálogo real de la cuenta): Mistral Large 4 en diagnóstico, Kimi K3.1 Pro en decisión, MiniMax M3.1 o Step 5 en integridad. GLM 5.3 es el respaldo.

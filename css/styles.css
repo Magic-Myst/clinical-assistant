@@ -429,3 +429,5 @@ table.roles td:first-child { min-width: 9rem; overflow-wrap: anywhere; }
 .sel-list { margin: var(--space-sm) 0; padding-left: 1.4em; }
 .sel-list li { margin-bottom: var(--space-xs); max-width: var(--measure); }
 .alert-inline { background: var(--color-warn-tint); border: var(--rule-hair) solid var(--color-warn-rule); border-radius: var(--radius-input); padding: var(--space-xs) var(--space-md); color: var(--color-ink); }
+.field-inline { margin: var(--space-md) 0; }
+.kf-orig { display: block; margin-top: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); }

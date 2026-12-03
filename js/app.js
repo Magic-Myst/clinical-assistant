@@ -1,19 +1,19 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.16";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.16";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.16";
-import * as P from "./prompts.js?v=3.16";
-import { deidentify } from "./deid.js?v=3.16";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.16";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.16";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.16";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.16";
-import { safetyFixes } from "./safety.js?v=3.16";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.16";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.16";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.16";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.16";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.16";
-import { shrinkImage } from "./images.js?v=3.16";
+import { loadSettings, saveSettings } from "./config.js?v=3.17";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.17";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.17";
+import * as P from "./prompts.js?v=3.17";
+import { deidentify } from "./deid.js?v=3.17";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.17";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.17";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.17";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.17";
+import { safetyFixes } from "./safety.js?v=3.17";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.17";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.17";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.17";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.17";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.17";
+import { shrinkImage } from "./images.js?v=3.17";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -136,18 +136,40 @@ function articleHTML(a, { tools = true } = {}) {
       ${a.society ? `<p class="m">Autor institucional: ${esc(a.society)}</p>` : ""}
       <p class="m impact" id="imp-${esc(a.pmid || "")}"></p>
       <p class="s">${esc(a.snippet)}</p>
-      ${kf.length ? `<details><summary>Cifras textuales del resumen, para diapositivas</summary><ul class="kf">${kf.map(x => `<li lang="en">${esc(x)}</li>`).join("")}</ul><p class="hint">Copiadas tal cual del resumen en PubMed; cite el artículo al usarlas.</p></details>` : ""}
+      ${kf.length ? `<details><summary>Cifras textuales del resumen, para diapositivas</summary><ul class="kf">${kf.map(x => kfItem(x)).join("")}</ul><p class="hint">${kf.some(x => KF_ES.get(x)) ? "Traducción automática con las cifras comprobadas una por una contra el original (debajo, en inglés). Cite el artículo al usarlas." : "Copiadas tal cual del resumen en PubMed; cite el artículo al usarlas."}</p></details>` : ""}
       <details><summary>Ver resumen completo</summary><pre>${esc(a.abstract || "Sin resumen")}</pre></details>
       ${tools && a.pmid ? `<div class="art-tools"><button type="button" class="btn btn-small" data-cite="${esc(a.pmid)}">Copiar cita (Vancouver)</button><button type="button" class="btn btn-small" data-pick="${esc(a.pmid)}" aria-pressed="${picked}">${picked ? "En mi selección" : "Agregar a mi selección"}</button></div>` : ""}
     </div></div>`;
+}
+// Cifras para diapositivas en español: una sola consulta por búsqueda; cada traducción se acepta solo si conserva
+// exactamente las mismas cifras que el original (si no, se muestra el original en inglés). Se guardan en este navegador.
+const KF_KEY = "ac-cifras-es";
+const KF_ES = new Map((() => { try { return JSON.parse(localStorage.getItem(KF_KEY) || "[]"); } catch { return []; } })());
+const kfId = x => { let h = 0; for (const c of x) h = (h * 31 + c.charCodeAt(0)) | 0; return "kf" + (h >>> 0).toString(36); };
+const kfItem = x => { const es = KF_ES.get(x);
+  return es ? `<li data-kf="${kfId(x)}">${esc(es)}<span class="kf-orig" lang="en">${esc(x)}</span></li>` : `<li lang="en" data-kf="${kfId(x)}">${esc(x)}</li>`; };
+async function translateFigures(articles, note) {
+  const todo = [...new Set(articles.flatMap(a => keyFindings(a.abstract)))].filter(x => !KF_ES.has(x)).slice(0, 30);
+  if (!todo.length || !client.hasAI() || !settings.ACCESS_CODE) return;
+  if (note) note.textContent = "Traduciendo las cifras para diapositivas al español…";
+  try {
+    const r = await client.chat({ system: P.TRANSLATE_FIGURES, json: true, maxTokens: 2500, user: JSON.stringify({ frases: todo }), deadline: Date.now() + 90000 });
+    const t = parseJSONLoose(r.content).t || []; let ok = 0, bad = 0;
+    todo.forEach((x, i) => { const es = String(t[i] || "").trim(); if (es && sameFigures(x, es)) { KF_ES.set(x, es); ok++; } else bad++; });
+    try { localStorage.setItem(KF_KEY, JSON.stringify([...KF_ES].slice(-600))); } catch { /* almacenamiento lleno */ }
+    for (const li of document.querySelectorAll("li[data-kf]")) { const x = li.querySelector(".kf-orig")?.textContent ?? li.textContent; if (KF_ES.has(x) && !li.querySelector(".kf-orig")) li.outerHTML = kfItem(x); }
+    if (note) note.textContent = bad ? `${plural(ok, "cifra traducida", "cifras traducidas")}; ${plural(bad, "quedó", "quedaron")} en inglés porque la traducción cambiaba algún número.` : "";
+  } catch (e) { onAuthError(e); if (note) note.textContent = "No se pudieron traducir las cifras ahora; se muestran en inglés."; }
 }
 // Impacto de los artículos mostrados (NIH iCite; respaldo Europe PMC). Llega después; no retrasa los resultados.
 async function fillImpact(articles) {
   try {
     const m = await fetchCitations(articles.map(a => a.pmid), (u, k) => client.getText(u, k));
-    for (const a of articles) { const c = m.get(String(a.pmid)); a.impact = c || null; const el = document.getElementById("imp-" + a.pmid); if (el && c) el.textContent = impactText(c); }
+    for (const a of articles) { const c = m.get(String(a.pmid)); a.impact = c || null; for (const el of document.querySelectorAll(`[id="imp-${a.pmid}"]`)) if (c) el.textContent = impactText(c); }
   } catch { /* sin datos de impacto: no es indispensable */ }
+  IMPACT_READY = true;
 }
+let IMPACT_READY = false;
 // Selección para presentaciones (se guarda en este navegador).
 const SEL_KEY = "ac-seleccion";
 function selLoad() { try { return JSON.parse(localStorage.getItem(SEL_KEY) || "[]"); } catch { return []; } }
@@ -1224,11 +1246,9 @@ async function runLibrary(queryOverride, saved) {
     const sec = (id, title, body, note = "") => `<section id="bib-${id}" class="bib-sec"><h2 class="group-title">${esc(title)}</h2>${note ? `<p class="src-note">${note}</p>` : ""}${body}</section>`;
     const none = r => r && r.status === "rejected" ? `<p class="src-note">Fuente no disponible en este momento.</p>` : `<p class="src-note">Sin resultados para esta búsqueda.</p>`;
     let html = verifyLinksHTML(ev.log); const toc = [];
-    for (const [id, title, list] of groups) {
-      if (!list.length) continue;
-      toc.push([id, `${title}, ${list.length}`]);
-      html += sec(id, `${title}, ${list.length}`, list.map(a => articleHTML(a).replace('<div class="art-side">', `<div class="art-side">${isNew(a.pmid) ? '<span class="new-badge">Nuevo</span>' : ""}`)).join(""));
-    }
+    LIB = { A, groups, isNew };
+    const pm = pubmedHTML($("ev-orden").value);
+    toc.push(...pm.toc); html += `<div id="bib-pubmed-zona">${pm.html}</div>`;
     if (!A.length) html += sec("pubmed", "PubMed", none(pub));
     const add = (id, title, r, mapFn, note) => { const v = val(r); const n = Array.isArray(v) ? v.length : 0; toc.push([id, `${title}, ${n}`]); html += sec(id, `${title}, ${n}`, n ? v.map(mapFn).join("") : none(r), note); };
     add("libros", "Textos de referencia", books, x => epmcHTML(x, "NCBI Bookshelf", isNew(x.id)), "Capítulos de libros abiertos de la NLM, como StatPearls y GeneReviews: útiles para repasar un tema completo.");
@@ -1256,7 +1276,9 @@ async function runLibrary(queryOverride, saved) {
 
     $("ev-indice").hidden = false;
     $("ev-indice").innerHTML = `<span class="hint">Ir a:</span> ` + toc.map(([id, t]) => `<a href="#bib-${id}" data-bib="${id}">${esc(t)}</a>`).join("");
-    $("ev-resultados").innerHTML = html; fillImpact(A); selRender();
+    $("ev-resultados").innerHTML = html; IMPACT_READY = false; $("ev-orden-zona").hidden = !A.length; ordenNota();
+    fillImpact(A).then(() => { if (/citados|influencia/.test($("ev-orden").value)) reorderLibrary(); else ordenNota(); });
+    translateFigures(A, $("ev-kf-nota")); selRender();
     const newCount = saved?.seen ? A.filter(a => !seen.has(a.pmid)).length : 0;
     if (saved) {
       const all = topicsLoad(); const i = all.findIndex(x => x.query === saved.query);
@@ -1268,6 +1290,35 @@ async function runLibrary(queryOverride, saved) {
   } catch (e) { show(st, esc(e.message), "alert"); }
   finally { busy(btn, false); }
 }
+// Artículos de PubMed de la última búsqueda: por tipo de estudio (secciones) o en una sola lista ordenada.
+let LIB = null;
+const ORDEN_TXT = { recientes: "Más recientes primero (fecha de entrada en PubMed)", citados: "Más citados primero", influencia: "Más influyentes para su edad" };
+function pubmedHTML(how) {
+  const art = a => articleHTML(a).replace('<div class="art-side">', `<div class="art-side">${LIB.isNew(a.pmid) ? '<span class="new-badge">Nuevo</span>' : ""}`);
+  const sec = (id, title, body) => `<section id="bib-${id}" class="bib-sec"><h2 class="group-title">${esc(title)}</h2>${body}</section>`;
+  if (how === "tipo" || !ORDEN_TXT[how]) {
+    const toc = [], parts = [];
+    for (const [id, title, list] of LIB.groups) { if (!list.length) continue; toc.push([id, `${title}, ${list.length}`]); parts.push(sec(id, `${title}, ${list.length}`, list.map(art).join(""))); }
+    return { toc, html: parts.join("") };
+  }
+  const list = sortArticles(LIB.A, how);
+  return { toc: [["pubmed", `PubMed, ${list.length}`]], html: sec("pubmed", `${ORDEN_TXT[how]}, ${list.length}`, list.map(art).join("")) };
+}
+function ordenNota() {
+  const how = $("ev-orden").value, n = $("ev-orden-nota"); if (!n || /Traduciendo|traducida|inglés/.test(n.textContent)) return;
+  n.textContent = how === "citados" ? (IMPACT_READY ? "Citas según NIH iCite (respaldo: Europe PMC). Los artículos recientes aún tienen pocas citas: para ellos sirve más «más influyentes»." : "Consultando las citas…")
+    : how === "influencia" ? "RCR de NIH iCite: compara las citas de cada artículo con las de su campo y su edad (1.0 = promedio de los artículos financiados por los NIH). Permite ver artículos recientes que ya destacan."
+    : how === "recientes" ? "Por fecha en que el artículo entró a PubMed." : "";
+}
+function reorderLibrary() {
+  if (!LIB) return; const z = $("bib-pubmed-zona"); if (!z) return;
+  const pm = pubmedHTML($("ev-orden").value); z.innerHTML = pm.html;
+  if (IMPACT_READY) for (const a of LIB.A) if (a.impact) for (const el of document.querySelectorAll(`[id="imp-${a.pmid}"]`)) el.textContent = impactText(a.impact);
+  const idx = $("ev-indice"); idx.querySelectorAll("a[data-bib]").forEach(a => { if (["guias", "cochrane", "ma", "eca", "otros", "pubmed"].includes(a.dataset.bib)) a.remove(); });
+  idx.querySelector(".hint")?.insertAdjacentHTML("afterend", pm.toc.map(([id, t]) => ` <a href="#bib-${id}" data-bib="${id}">${esc(t)}</a>`).join(""));
+  ordenNota(); selRender();
+}
+$("ev-orden").onchange = reorderLibrary;
 $("ev-form").addEventListener("submit", e => { e.preventDefault(); runLibrary(); });
 $("ev-rebuscar").onclick = () => runLibrary($("ev-query-input").value.trim());
 document.querySelector("#tab-evidencia").addEventListener("click", e => {
@@ -1343,7 +1394,7 @@ $("nov-form").addEventListener("submit", async e => {
     h += `<h2 class="group-title">Preprints sin revisión por pares, ${pre.length}</h2>` + (pre.length ? pre.map(p =>
       `<div class="art"><div class="art-side"><span class="lvl">Preprint</span>N3, solo hipótesis</div><div><div class="t"><a href="${p.url}" target="_blank" rel="noopener">${esc(p.title)}</a></div><p class="m">${esc(p.date)}${p.doi ? ", DOI " + esc(p.doi) : ""}</p></div></div>`).join("") : "<p>Ninguno encontrado.</p>");
     h += logHTML(ev.log, q.how);
-    $("nov-resultados").innerHTML = h; fillImpact(ev.articles); selRender();
+    $("nov-resultados").innerHTML = h; fillImpact(ev.articles); translateFigures(ev.articles); selRender();
     if ((ev.articles.length || trials.length) && settings.ACCESS_CODE) $("nov-ia-zona").hidden = false;
   } catch (e) { show(st, esc(e.message), "alert"); }
   finally { busy(btn, false); }
@@ -1368,7 +1419,7 @@ $("nov-mis").onclick = async () => {
     }
     topicsSave(topics);
     show(st, total ? `${plural(total, "artículo nuevo", "artículos nuevos")} en ${plural(topics.length, "tema guardado", "temas guardados")}.` : "Nada nuevo en sus temas guardados desde la última revisión.", total ? "ok" : "");
-    $("nov-resultados").innerHTML = h; fillImpact(all); selRender();
+    $("nov-resultados").innerHTML = h; fillImpact(all); translateFigures(all); selRender();
   } finally { busy(btn, false); }
 };
 $("nov-ia-btn").onclick = () => {

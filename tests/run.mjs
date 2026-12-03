@@ -897,3 +897,26 @@ await t("Uso de hoy: cuenta consultas, límites, tokens, neuronas y lo que Groq 
   const c = u.models["cloudflare|@cf/openai/gpt-oss-120b"]; assert.equal(c.neurons, Math.round((1000 * 31818 + 100 * 68182) / 1e6)); assert.equal(u.cloudflare_neurons, c.neurons);
   assert.equal(u.cloudflare_neurons_limit, 10000);
 });
+
+console.log("Versión 3.17 (Biblioteca: orden y cifras en español)");
+{
+  const S = await import("../js/scholar.js");
+  await t("Traducción de cifras: se acepta solo si conserva exactamente los mismos números", () => {
+    const en = "Semaglutide reduced the risk by 24% (HR 0.76; 95% CI 0.66-0.88; P=0.0003).";
+    assert.ok(S.sameFigures(en, "La semaglutida redujo el riesgo en 24 % (HR 0.76; IC 95 % 0.66-0.88; p = 0.0003)."));
+    assert.ok(!S.sameFigures(en, "La semaglutida redujo el riesgo en 24 % (HR 0.76; IC 95 % 0.66-0.89; p = 0.0003)."));
+    assert.ok(!S.sameFigures(en, "La semaglutida redujo el riesgo en una cuarta parte (HR 0.76; IC 95 % 0.66-0.88)."));
+  });
+  await t("Orden de la Biblioteca: recientes, citados e influyentes", () => {
+    const A = [{ pmid: 1, entrez: "2024-05-01", impact: { cites: 300, rcr: 4 } }, { pmid: 2, entrez: "2026-11-20", impact: { cites: 3, rcr: 9 } }, { pmid: 3, year: "2025", impact: null }];
+    assert.deepEqual(S.sortArticles(A, "recientes").map(a => a.pmid), [2, 3, 1]);
+    assert.deepEqual(S.sortArticles(A, "citados").map(a => a.pmid), [1, 2, 3]);
+    assert.deepEqual(S.sortArticles(A, "influencia").map(a => a.pmid), [2, 1, 3]);
+    assert.deepEqual(S.sortArticles(A, "tipo").map(a => a.pmid), [1, 2, 3]);
+  });
+}
+await t("Cifras para diapositivas: no se corta la frase dentro del paréntesis (el valor de p no se pierde)", async () => {
+  const S = await import("../js/scholar.js");
+  const k = S.keyFindings("RESULTS: The risk was 24% lower with semaglutide (hazard ratio, 0.76; 95% CI, 0.66 to 0.88; P=0.0003). Mortality did not differ (HR 0.95; 95% CI 0.80-1.12).");
+  assert.match(k[0], /P=0\.0003\)\.$/); assert.match(k[1], /^Mortality.*1\.12\)\.$/);
+});

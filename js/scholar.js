@@ -64,12 +64,38 @@ export function toBibTeX(list) {
 // ---------- Cifras textuales del resumen (para diapositivas) ----------
 // Oraciones del resumen con resultados numéricos (HR, OR, RR, IC, %, p, NNT), copiadas tal cual. Sin IA.
 const STAT = /\b(HR|OR|RR|aOR|aHR|IRR|NNT|NNH|AUC|CI|IC)\b|95\s*%|\bp\s*[<=>≤]\s*0?\.\d|\d+(?:\.\d+)?\s*%|\bsensitivity\b|\bspecificity\b|\bmean difference\b|\breduc\w+ by\b/i;
+// Divide en frases sin cortar dentro de un paréntesis: "(HR 0.76; 95% CI 0.66-0.88; P=0.0003)" queda entero.
+function splitSentences(text) {
+  const out = []; let depth = 0, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(" || c === "[") depth++;
+    else if ((c === ")" || c === "]") && depth) depth--;
+    else if ((c === "." || c === ";") && depth === 0 && /\s/.test(text[i + 1] || "") && /[A-Z(]/.test(text.slice(i + 1).trimStart()[0] || "")) { out.push(text.slice(start, i + 1)); start = i + 1; }
+  }
+  out.push(text.slice(start)); return out.map(x => x.trim()).filter(Boolean);
+}
 export function keyFindings(abstract, max = 3) {
   const parts = String(abstract || "").split("\n");
   const prefer = parts.filter(p => /^(RESULTS?|FINDINGS|CONCLUSIONS?|INTERPRETATION|MAIN OUTCOMES?)/i.test(p));
   const pool = (prefer.length ? prefer : parts).join(" ").replace(/^[A-Z][A-Z /]+:\s*/g, "");
-  const sents = pool.split(/(?<=[.;])\s+(?=[A-Z(])/).map(s => s.replace(/^(RESULTS?|FINDINGS|CONCLUSIONS?|INTERPRETATION|MAIN OUTCOMES?(?: AND MEASURES)?):\s*/i, "").trim());
+  const sents = splitSentences(pool).map(s => s.replace(/^(RESULTS?|FINDINGS|CONCLUSIONS?|INTERPRETATION|MAIN OUTCOMES?(?: AND MEASURES)?):\s*/i, "").trim());
   return sents.filter(s => STAT.test(s) && /\d/.test(s) && s.length > 30 && s.length < 450).slice(0, max);
+}
+
+// Cifras de una frase (para comprobar que una traducción no cambió ningún número).
+export const figuresOf = s => (String(s).match(/\d+(?:[.,]\d+)?/g) || []).map(x => x.replace(",", ".")).sort();
+export const sameFigures = (a, b) => { const x = figuresOf(a), y = figuresOf(b); return x.length === y.length && x.every((v, i) => v === y[i]); };
+
+// Orden de los artículos de PubMed en la Biblioteca.
+export function sortArticles(list, how) {
+  const date = a => a.entrez || `${a.year || "0000"}-01-01`;
+  const by = {
+    recientes: (a, b) => date(b).localeCompare(date(a)),
+    citados: (a, b) => (b.impact?.cites ?? -1) - (a.impact?.cites ?? -1) || date(b).localeCompare(date(a)),
+    influencia: (a, b) => (b.impact?.rcr ?? -1) - (a.impact?.rcr ?? -1) || (b.impact?.cites ?? -1) - (a.impact?.cites ?? -1),
+  }[how];
+  return by ? [...list].sort(by) : list;
 }
 
 // ---------- Impacto: NIH iCite (oficial), con respaldo de Europe PMC ----------

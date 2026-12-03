@@ -124,6 +124,12 @@ Lo que es prometedor pero no está listo (N2/N3), con su contraevidencia.
 Ventana de tiempo usada: indícala.`;
 
 // Traducción de la búsqueda del médico a una consulta de PubMed.
+export const TRANSLATE_FIGURES = `Traduce al español médico de México, formal y preciso, cada frase de resultados de un artículo científico. Reglas:
+1. Conserva EXACTAMENTE todas las cifras, tal como están: mismos números, mismo punto decimal, mismos signos (−, <, ≤, ±, %), mismas unidades. No redondees, no conviertas, no agregues ni quites ninguna cifra.
+2. Usa la terminología clínica en español: "hazard ratio (HR)", "intervalo de confianza del 95 % (IC 95 %)", "razón de momios (RM)", "riesgo relativo (RR)", "número necesario a tratar (NNT)", "diferencia de medias". Las siglas en inglés de ensayos y escalas se dejan igual.
+3. No resumas, no interpretes, no añadas nada que no diga la frase.
+Responde SOLO un JSON: {"t": ["traducción 1", "traducción 2", ...]} con el mismo número de frases y en el mismo orden.`;
+
 export const TRANSLATE_QUERY = `Convierte la petición del médico (en español) en UNA consulta para PubMed en inglés, usando términos MeSH o de texto libre en inglés, operadores AND/OR y paréntesis. Máximo 12 palabras. Sin filtros de fecha ni de tipo de estudio. Responde SOLO la consulta, sin comillas ni explicación.`;
 
 export function evidenceBlock(items) {
