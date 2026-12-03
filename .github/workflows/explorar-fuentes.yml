@@ -4,62 +4,21 @@ jobs:
   explorar:
     runs-on: ubuntu-latest
     steps:
-      - name: COFEPRIS
+      - uses: actions/checkout@v4
+      - name: CNIS (muestra)
         run: |
-          set +e
-          pip install -q requests beautifulsoup4 pdfplumber >/dev/null
+          pip install -q pdfplumber >/dev/null
+          curl -sL -m 300 -A "Mozilla/5.0" -o cnis.pdf "https://dof.gob.mx/2025/SALUD/SALUD_260425.pdf"
+          python3 scripts/mx/cnis.py cnis.pdf muestra.json --paginas 105-125
           python3 - <<'PY'
-          import requests, re
-          from bs4 import BeautifulSoup
-          S=requests.Session(); S.headers["User-Agent"]="Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131"
-          B="https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/"
-          r=S.get(B,timeout=60); html=r.text; soup=BeautifulSoup(html,"html.parser")
-          sm=re.findall(r"Sys\.WebForms\.PageRequestManager\._initialize\('([^']+)', '([^']+)', \[([^\]]*)\]", html); print("SM", sm)
-          print("PANELS", re.findall(r"_updateControls\(\[([^\]]*)\]", html)[:2])
-          def fields(s): return {i.get("name"):i.get("value","") for i in s.select("input[name]")}
-          sm_name=sm[0][0] if sm else "ctl00$ScriptManager1"
-          panels=re.findall(r"'t?([^',]*UpdatePanel[^',]*)'", html); print("UP", panels[:5])
-          up=panels[0].replace("_","$") if panels else "ctl00$ContentPlaceHolder1$UpdatePanel1"
-          def post(f, target):
-            d=dict(f); d[sm_name]=f"{up}|{target}"; d["__EVENTTARGET"]=target if "DropDown" in target else ""; d["__ASYNCPOST"]="true"
-            return S.post(B,data=d,headers={"X-MicrosoftAjax":"Delta=true","X-Requested-With":"XMLHttpRequest"},timeout=120)
-          f=fields(soup); f["ctl00$ContentPlaceHolder1$DropDownList1"]="5"
-          r2=post(f,"ctl00$ContentPlaceHolder1$DropDownList1"); print("R2", r2.status_code, len(r2.text)); print(r2.text[:2500])
-          # parsea el delta: actualiza campos ocultos y busca inputs nuevos
-          parts=r2.text.split("|"); hid={}
-          for i in range(len(parts)-3):
-            if parts[i+1]=="hiddenField": hid[parts[i+2]]=parts[i+3]
-          f.update(hid)
-          s2=BeautifulSoup(r2.text,"html.parser")
-          tb=[i.get("name") for i in s2.select("input[type=text]")]; bt=[(i.get("name"),i.get("value")) for i in s2.select("input[type=submit],button[name]")]
-          print("TB",tb,"BT",bt)
-          if tb:
-            f[tb[0]]="metformina"
-            tgt=bt[0][0] if bt else tb[0]
-            if bt: f[bt[0][0]]=bt[0][1] or ""
-            r3=post(f,tgt); print("R3", r3.status_code, len(r3.text))
-            s3=BeautifulSoup(r3.text,"html.parser")
-            for t in s3.find_all("table")[:3]:
-              for tr in t.find_all("tr")[:6]: print("  FILA", [re.sub(r"\s+"," ",td.get_text(" ")).strip()[:50] for td in tr.find_all(["td","th"])])
-            print(re.sub(r"\s+"," ",s3.get_text(" "))[:2000])
+          import json
+          m=json.load(open("muestra.json"))
+          print("NOMBRES:", [x["nombre"] for x in m])
+          for x in m:
+            if x["nombre"] in ("METFORMINA","GLIBENCLAMIDA","INSULINA GLARGINA","DAPAGLIFLOZINA","EMPAGLIFLOZINA","SITAGLIPTINA","LINAGLIPTINA"):
+              print(json.dumps(x,ensure_ascii=False,indent=1)[:3500])
           PY
-      - name: CNIS PDF
+      - name: COFEPRIS con navegador
         run: |
-          set +e
-          curl -sL -m 300 -A "Mozilla/5.0" -o cnis.pdf "https://dof.gob.mx/2025/SALUD/SALUD_260425.pdf"; ls -la cnis.pdf; file cnis.pdf
-          python3 - <<'PY'
-          import pdfplumber, re
-          with pdfplumber.open("cnis.pdf") as pdf:
-            print("PAGINAS", len(pdf.pages))
-            hits=[]
-            for i,p in enumerate(pdf.pages):
-              t=p.extract_text() or ""
-              if "METFORMINA" in t and "Generalidades" in t: hits.append(i)
-              if len(hits)>=1: break
-            print("HITS", hits)
-            for i in hits[:1]:
-              p=pdf.pages[i]; print("---- TEXTO PAG", i); print((p.extract_text() or "")[:3500])
-              for t in p.extract_tables()[:3]:
-                print("---- TABLA"); 
-                for row in t[:8]: print([ (c or "").replace("\n"," ")[:80] for c in row])
-          PY
+          pip install -q playwright >/dev/null && python3 -m playwright install --with-deps chromium >/dev/null 2>&1
+          timeout 300 python3 scripts/mx/explorar_cofepris.py || true
