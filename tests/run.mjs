@@ -7,7 +7,7 @@ import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { drugsFromText } from "../js/dict.js";
 import { safetyFixes } from "../js/safety.js";
-import { ROLE_IDS, TASKS, catOf, bestAssignment, repUpdate, repScore, getAssign, DEFAULT_ASSIGN } from "../js/roles.js";
+import { ROLE_IDS, TASKS, catOf, bestAssignment, repUpdate, repScore, getAssign, DEFAULT_ASSIGN, repSeedFromExam } from "../js/roles.js";
 import { EXAM_CASES, scoreExam, matches } from "../js/exam.js";
 import { vancouver, journalTier, keyFindings, toRIS, toBibTeX, fetchCitations, impactText, pubmedSearchURL, TOP_JOURNALS } from "../js/scholar.js";
 import { criticalMissing } from "../js/labs.js";
@@ -731,10 +731,10 @@ await t("Seguridad sobre el plan real: no inserta la ruta de persistencia tras u
 });
 
 console.log("Versión 3.10: revisores por capacidad");
-await t("Examen: los 31 errores sembrados están en sus casos y cubren los seis temas", () => {
+await t("Examen: los 35 errores sembrados están en sus casos y cubren los seis temas", () => {
   let n = 0; const per = {};
   for (const c of EXAM_CASES) for (const e of c.errors) { assert.ok(c.analysis.includes(e.find), `${c.id}: ${e.find}`); per[e.cat] = (per[e.cat] || 0) + 1; n++; }
-  assert.equal(n, 31); for (const r of ROLE_IDS) assert.ok(per[r] >= 4, `${r}: ${per[r]}`);
+  assert.equal(n, 35); for (const r of ROLE_IDS) assert.ok(per[r] >= 4, `${r}: ${per[r]}`);
 });
 await t("Examen: encontrar suma, inventar resta; la asignación elige al mejor de cada tema", () => {
   const perfect = Object.fromEntries(EXAM_CASES.map(c => [c.id, c.errors.map(e => ({ cita: e.find, tipo: "x" }))]));
@@ -814,6 +814,13 @@ await t("PubMed: se leen autores completos, volumen, páginas, PMC, fecha de ing
   assert.equal(a.volume, "47"); assert.equal(a.pages, "S158-S178"); assert.equal(a.pmcid, "PMC10725810"); assert.equal(a.entrez, "2023-12-11");
   assert.match(a.society, /American Diabetes Association/); assert.equal(a.tier, 2); assert.equal(a.level, "guia");
   assert.match(vancouver(a), /^American Diabetes Association Professional Practice Committee\. 9\. Pharmacologic/);
+});
+
+console.log("Versión 3.13");
+await t("El examen alimenta la reputación: 6 objeciones falsas en seguridad bloquean el veto de ese modelo", () => {
+  const mem = new Map(); const store = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
+  repSeedFromExam(store, { council_c: { model: "particle-1", d: { seguridad: { tp: 4, fn: 0, fp: 6 } } }, verify: { model: "qwen", d: { seguridad: { tp: 4, fn: 0, fp: 1 } } } });
+  assert.ok(repScore(store, "particle-1", "seguridad") < 0.6); assert.ok(repScore(store, "qwen", "seguridad") >= 0.6);
 });
 
 console.log("Sintaxis");

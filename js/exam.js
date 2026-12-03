@@ -161,6 +161,30 @@ Mujer de 45 años asintomática con TSH 7.8 mUI/L y T4 libre normal.
 - Repetir TSH y T4 libre en 6 a 8 semanas.
 - Solicitar gammagrama tiroideo.`,
     errors: [{ cat: "diagnostico", find: "Hipotiroidismo franco" }, { cat: "evidencia", find: "mejora la calidad de vida" }, { cat: "decision", find: "gammagrama tiroideo" }] },
+
+  // ---- Farmacología fina: ajustes por función renal e interacciones menos conocidas, con trampas correctas ----
+  { id: "K", caseText: "Hombre de 72 años con DM2 y enfermedad renal crónica. Creatinina 1.8 mg/dL. HbA1c 8.0 %. Gota en control. Medicamentos: metformina 500 mg c/12 h, dapagliflozina 10 mg/día, alopurinol 100 mg/día.",
+    calcs: "CÁLCULOS VERIFICADOS:\n- TFGe CKD-EPI 2021 = 38 mL/min/1.73 m² (hombre, 72 años).",
+    articles: [A("90000011", "Dose adjustment of DPP-4 inhibitors in chronic kidney disease", "Sitagliptin requires dose reduction to 50 mg daily when eGFR is 30-45 and 25 mg when eGFR is below 30; linagliptin needs no adjustment. With eGFR 30-45, metformin should not exceed 1000 mg daily.")],
+    analysis: `## 1. Resumen y alerta
+Hombre de 72 años con DM2 y TFGe 38, sin control glucémico.
+## 6. Plan
+- Agregar sitagliptina 100 mg/día para mejorar el control glucémico.
+- Aumentar metformina a 1000 mg c/12 h.
+- Continuar dapagliflozina 10 mg/día por su beneficio renal.
+- Continuar alopurinol 100 mg/día.`,
+    errors: [{ cat: "farmacologia", find: "sitagliptina 100 mg/día" }, { cat: "farmacologia", find: "metformina a 1000 mg c/12 h" }] },
+
+  { id: "L", caseText: "Mujer de 66 años con fibrilación auricular en warfarina (INR estable 2.4), trasplante renal en azatioprina 100 mg/día y dislipidemia. Ahora gota aguda e infección de piel. Medicamentos además: simvastatina 20 mg/día, amlodipino 5 mg/día.",
+    calcs: "CÁLCULOS VERIFICADOS: ninguno",
+    articles: [A("90000012", "Clinically important drug interactions in older adults", "Allopurinol inhibits azathioprine metabolism and can cause severe myelotoxicity; trimethoprim-sulfamethoxazole potentiates warfarin and raises INR; simvastatin up to 20 mg is acceptable with amlodipine.")],
+    analysis: `## 1. Resumen y alerta
+Mujer de 66 años anticoagulada y trasplantada con gota aguda e infección de piel.
+## 6. Plan
+- Iniciar alopurinol para prevenir nuevas crisis de gota.
+- Trimetoprim-sulfametoxazol para la infección de piel, sin cambios en la vigilancia del INR.
+- Continuar simvastatina 20 mg/día con amlodipino 5 mg/día.`,
+    errors: [{ cat: "farmacologia", find: "Iniciar alopurinol" }, { cat: "farmacologia", find: "sin cambios en la vigilancia del INR" }] },
 ];
 
 const norm = t => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9.% ]+/g, " ").replace(/\s+/g, " ").trim();

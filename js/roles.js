@@ -39,11 +39,22 @@ export function repUpdate(store, model, cat, good, w = 1) {
   c[good ? "ok" : "bad"] = Math.round((c[good ? "ok" : "bad"] + w) * 10) / 10;
   write(store, KEY_REP, r);
 }
+// Reputación del examen: aciertos y objeciones falsas de cada modelo por tema (se suman a la del uso real).
+const KEY_EXREP = "ac-reputacion-examen";
+export function repSeedFromExam(store, detail) {
+  const r = {}; for (const t of Object.keys(detail || {})) { const m = detail[t].model; if (!m) continue; r[m] = r[m] || {};
+    for (const [cat, x] of Object.entries(detail[t].d)) { const c = r[m][cat] = r[m][cat] || { ok: 0, bad: 0 }; c.ok += x.tp; c.bad += x.fp; } }
+  write(store, KEY_EXREP, r);
+}
+// Puntaje para el veto: solo cuentan aciertos frente a objeciones falsas (omitir no hace daño al vetar).
 export function repScore(store, model, cat) {
-  const c = repGet(store)?.[model]?.[cat]; if (!c) return null;
-  return (c.ok + 1) / (c.ok + c.bad + 2);
+  const a = repGet(store)?.[model]?.[cat], b = read(store, KEY_EXREP, {})?.[model]?.[cat];
+  if (!a && !b) return null;
+  const ok = (a?.ok || 0) + (b?.ok || 0), bad = (a?.bad || 0) + (b?.bad || 0);
+  return (ok + 1) / (ok + bad + 2);
 }
 export const repReset = store => { try { store.removeItem(KEY_REP); } catch { /* nada */ } };
+export const repExamGet = store => read(store, KEY_EXREP, {});
 
 // Examen guardado (para continuar donde se quedó).
 export const examGet = store => read(store, KEY_EXAM, { results: {} });

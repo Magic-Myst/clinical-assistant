@@ -205,6 +205,10 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.13
+- Dos casos de farmacología fina en el examen: sitagliptina sin ajuste a TFGe 38; metformina a 2000 mg/día con TFGe 30 a 45; alopurinol con azatioprina; trimetoprim-sulfametoxazol con warfarina sin vigilar el INR. Incluyen trampas correctas, como dapagliflozina con TFGe 38 o simvastatina 20 mg con amlodipino. En total son 12 casos y 35 errores.
+- El examen alimenta la reputación **por modelo**, porque cuando un modelo falla responde otro. El veto clínico de una sola voz exige ahora una reputación ≥ 0.6 en ese tema: un modelo con muchas objeciones falsas ya no corrige solo.
+
 ### 3.12: biblioteca académica (Worker 1.20 opcional)
 - **Revistas de primer nivel:** lista curada de más de 50 revistas (NEJM, Lancet, JAMA, BMJ, Ann Intern Med, Mayo Clin Proc, Cochrane, Diabetes Care, Lancet Diabetes Endocrinol, J Hepatol, Kidney Int, Circulation, J Clin Oncol, entre otras), con un grupo de búsqueda propio y una marca en cada artículo. Las revistas mexicanas indexadas se marcan aparte. A igual diseño, la revista de primer nivel va primero, también en el análisis de casos.
 - **Impacto verificable:** citas y RCR (índice de citación normalizado por campo) de NIH iCite, con respaldo en el conteo de citas de Europe PMC.

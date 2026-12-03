@@ -1,19 +1,19 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.12";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.12";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.12";
-import * as P from "./prompts.js?v=3.12";
-import { deidentify } from "./deid.js?v=3.12";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.12";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.12";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.12";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.12";
-import { safetyFixes } from "./safety.js?v=3.12";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.12";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.12";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.12";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.12";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.12";
-import { shrinkImage } from "./images.js?v=3.12";
+import { loadSettings, saveSettings } from "./config.js?v=3.13";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.13";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.13";
+import * as P from "./prompts.js?v=3.13";
+import { deidentify } from "./deid.js?v=3.13";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.13";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.13";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.13";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.13";
+import { safetyFixes } from "./safety.js?v=3.13";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.13";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.13";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.13";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.13";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.13";
+import { shrinkImage } from "./images.js?v=3.13";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -282,7 +282,7 @@ const REVIEW_BUDGET = { cites: 120000, council: 420000, replica: 150000 };
 const CRITICAL = /dato_inventado|contradice_calculo|contradice_contexto|contraindicacion|omision_peligrosa|dosis_sin_verificar|descartado_sin_dato/;
 function clinicalVeto(c, fix, ctx) {
   if (!CRITICAL.test(c.tipo || "") || !fix) return false;
-  const repu = repScore(STORE, fix.by, catOf(c.tipo)); if (repu !== null && repu < 0.4) return false; // un modelo que suele equivocarse en este tema no veta solo
+  const repu = repScore(STORE, fix.by, catOf(c.tipo)); if (repu !== null && repu < 0.6) return false; // veta solo quien acierta mucho más de lo que objeta en falso en ese tema
   const rep = (fix.reemplazo || "").trim();
   if (rep && !removesClinicalContent(fix.cita, rep).length) return true; // aditiva o solo matiza
   if (c.tipo === "dato_inventado") {
@@ -1478,7 +1478,8 @@ $("exam-run").onclick = async () => {
       await new Promise(res => setTimeout(res, 3000)); // espacio entre consultas para no chocar con límites por minuto
     }
     const complete = TASKS.filter(t => EXAM_CASES.every(c => st.results[t]?.cases?.[c.id]));
-    const { scores } = scoreExam(st.results);
+    const { scores, detail } = scoreExam(st.results);
+    repSeedFromExam(STORE, detail); // el examen alimenta la reputación por modelo: un modelo que objeta en falso no veta solo
     // Asignación aunque falten modelos: los que no terminaron cuentan con un puntaje bajo (0.4) y una pequeña
     // preferencia por su función inicial; así los medidos ocupan las funciones donde demostraron ser mejores.
     const prior = Object.fromEntries(TASKS.map(t => [t, Object.fromEntries(ROLE_IDS.map(r => [r, 0.4 + (getAssign(STORE).source === "suposicion" && getAssign(STORE).map[r] === t ? 0.01 : 0)]))])); // sin medir: debajo de un medido promedio
