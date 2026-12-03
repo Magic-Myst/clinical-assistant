@@ -1,18 +1,19 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.11";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.11";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.11";
-import * as P from "./prompts.js?v=3.11";
-import { deidentify } from "./deid.js?v=3.11";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.11";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.11";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.11";
-import { safetyFixes } from "./safety.js?v=3.11";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.11";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.11";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.11";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.11";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.11";
-import { shrinkImage } from "./images.js?v=3.11";
+import { loadSettings, saveSettings } from "./config.js?v=3.12";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.12";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.12";
+import * as P from "./prompts.js?v=3.12";
+import { deidentify } from "./deid.js?v=3.12";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.12";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.12";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.12";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.12";
+import { safetyFixes } from "./safety.js?v=3.12";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.12";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.12";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.12";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.12";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.12";
+import { shrinkImage } from "./images.js?v=3.12";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -117,17 +118,66 @@ async function toPubmedQuery(text) {
   return { query: t.query, how: "traducida con diccionario", unknown: t.unknown };
 }
 
-function articleHTML(a) {
+const fmtDate = iso => { const [y, m, d] = String(iso).split("-"); return d ? `${+d}/${+m}/${y}` : iso; };
+const daysAgo = iso => Math.max(0, Math.round((Date.now() - new Date(iso + "T12:00:00").getTime()) / 864e5));
+// Artículos vistos en esta sesión (para copiar la cita o agregarlos a la selección sin volver a buscarlos).
+const ARTS = new Map();
+const TIER = { 2: "Revista de primer nivel", 1: "Revista mexicana indexada" };
+function articleHTML(a, { tools = true } = {}) {
+  if (a.pmid) ARTS.set(String(a.pmid), a);
   const doi = a.doi ? `, <a href="https://doi.org/${esc(a.doi)}" target="_blank" rel="noopener">DOI</a>` : "";
-  return `<div class="art">
-    <div class="art-side"><span class="lvl">${esc(a.levelLabel)}</span>${esc(a.year)}<br>${esc(a.grade)}<br>Nivel máximo ${esc(a.ntier)}${a.flags.map(f => `<span class="flag">${esc(f)}</span>`).join("")}</div>
+  const kf = keyFindings(a.abstract);
+  const picked = a.pmid && selLoad().some(x => x.pmid === a.pmid);
+  return `<div class="art" data-pmid="${esc(a.pmid || "")}">
+    <div class="art-side"><span class="lvl">${esc(a.levelLabel)}</span>${esc(a.year)}<br>${esc(a.grade)}<br>Nivel máximo ${esc(a.ntier)}${a.entrez ? `<br>En PubMed desde ${esc(fmtDate(a.entrez))}` : ""}${a.tier ? `<span class="tier tier-${a.tier}">${TIER[a.tier]}</span>` : ""}${a.flags.map(f => `<span class="flag">${esc(f)}</span>`).join("")}</div>
     <div>
       <div class="t"><a href="${a.url}" target="_blank" rel="noopener">${esc(a.title)}</a></div>
-      <p class="m">${esc(metaLine(a.authors, a.journal + (a.year ? ", " + a.year : ""), "PMID " + a.pmid))}${doi}</p>
+      <p class="m">${esc(metaLine(a.authors, a.journal + (a.year ? ", " + a.year : ""), "PMID " + a.pmid))}${doi}${a.pmcUrl ? `, <a href="${a.pmcUrl}" target="_blank" rel="noopener">texto completo gratuito (PMC)</a>` : ""}</p>
+      ${a.society ? `<p class="m">Autor institucional: ${esc(a.society)}</p>` : ""}
+      <p class="m impact" id="imp-${esc(a.pmid || "")}"></p>
       <p class="s">${esc(a.snippet)}</p>
+      ${kf.length ? `<details><summary>Cifras textuales del resumen, para diapositivas</summary><ul class="kf">${kf.map(x => `<li lang="en">${esc(x)}</li>`).join("")}</ul><p class="hint">Copiadas tal cual del resumen en PubMed; cite el artículo al usarlas.</p></details>` : ""}
       <details><summary>Ver resumen completo</summary><pre>${esc(a.abstract || "Sin resumen")}</pre></details>
+      ${tools && a.pmid ? `<div class="art-tools"><button type="button" class="btn btn-small" data-cite="${esc(a.pmid)}">Copiar cita (Vancouver)</button><button type="button" class="btn btn-small" data-pick="${esc(a.pmid)}" aria-pressed="${picked}">${picked ? "En mi selección" : "Agregar a mi selección"}</button></div>` : ""}
     </div></div>`;
 }
+// Impacto de los artículos mostrados (NIH iCite; respaldo Europe PMC). Llega después; no retrasa los resultados.
+async function fillImpact(articles) {
+  try {
+    const m = await fetchCitations(articles.map(a => a.pmid), (u, k) => client.getText(u, k));
+    for (const a of articles) { const c = m.get(String(a.pmid)); a.impact = c || null; const el = document.getElementById("imp-" + a.pmid); if (el && c) el.textContent = impactText(c); }
+  } catch { /* sin datos de impacto: no es indispensable */ }
+}
+// Selección para presentaciones (se guarda en este navegador).
+const SEL_KEY = "ac-seleccion";
+function selLoad() { try { return JSON.parse(localStorage.getItem(SEL_KEY) || "[]"); } catch { return []; } }
+function selSave(v) { try { localStorage.setItem(SEL_KEY, JSON.stringify(v)); return true; } catch { return false; } }
+function selRender() {
+  const L = selLoad();
+  document.querySelectorAll(".sel-zona").forEach(box => { box.hidden = false; box.innerHTML = `<details class="fold"${L.length ? "" : ""}><summary>Mi selección para presentaciones: ${plural(L.length, "artículo", "artículos")}</summary>
+    ${L.length ? `<ol class="sel-list">${L.map(a => `<li>${esc(vancouver(a))} <button type="button" class="btn btn-small btn-quiet" data-unpick="${esc(a.pmid)}">Quitar</button></li>`).join("")}</ol>
+    <div class="actions-row"><button type="button" class="btn btn-small" data-sel="copy">Copiar lista (Vancouver)</button><button type="button" class="btn btn-small" data-sel="ris">Descargar para Zotero o EndNote (.ris)</button><button type="button" class="btn btn-small" data-sel="bib">Descargar BibTeX (.bib)</button><button type="button" class="btn btn-small btn-quiet" data-sel="clear">Vaciar selección</button></div>
+    <p class="hint">Las citas se arman con los datos de PubMed (autores, revista, año, volumen, páginas, DOI y PMID). Verifique el formato que pida cada congreso.</p>`
+    : `<p class="hint">Use «Agregar a mi selección» en cualquier artículo de la Biblioteca, de Novedades o de un análisis de caso. Aquí podrá copiar la lista con citas en formato Vancouver o descargarla para Zotero, EndNote o Mendeley.</p>`}</details>`; });
+}
+function download(name, text, type) { const b = new Blob([text], { type }); const u = URL.createObjectURL(b); const a = document.createElement("a"); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 2000); }
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-cite],[data-pick],[data-unpick],[data-sel]"); if (!b) return;
+  if (b.dataset.cite) { const a = ARTS.get(b.dataset.cite); if (!a) return; try { await navigator.clipboard.writeText(vancouver(a)); b.textContent = "Cita copiada"; } catch { b.textContent = "No se pudo copiar"; } return; }
+  if (b.dataset.pick) {
+    const a = ARTS.get(b.dataset.pick); if (!a) return; let L = selLoad();
+    const keep = ({ pmid, title, journal, year, month, volume, issue, pages, doi, authors, authorList, url, abstract }) => ({ pmid, title, journal, year, month, volume, issue, pages, doi, authors, authorList, url, abstract });
+    if (L.some(x => x.pmid === a.pmid)) { L = L.filter(x => x.pmid !== a.pmid); b.textContent = "Agregar a mi selección"; b.setAttribute("aria-pressed", "false"); }
+    else { L.push(keep(a)); b.textContent = "En mi selección"; b.setAttribute("aria-pressed", "true"); }
+    selSave(L); selRender(); return;
+  }
+  if (b.dataset.unpick) { selSave(selLoad().filter(x => x.pmid !== b.dataset.unpick)); selRender(); document.querySelectorAll(`[data-pick="${b.dataset.unpick}"]`).forEach(x => { x.textContent = "Agregar a mi selección"; x.setAttribute("aria-pressed", "false"); }); return; }
+  const L = selLoad(); const stamp = new Date().toISOString().slice(0, 10);
+  if (b.dataset.sel === "copy") { try { await navigator.clipboard.writeText(L.map((a, i) => `${i + 1}. ${vancouver(a)}`).join("\n")); b.textContent = "Lista copiada"; } catch { b.textContent = "No se pudo copiar"; } }
+  if (b.dataset.sel === "ris") download(`seleccion-${stamp}.ris`, toRIS(L), "application/x-research-info-systems");
+  if (b.dataset.sel === "bib") download(`seleccion-${stamp}.bib`, toBibTeX(L), "application/x-bibtex");
+  if (b.dataset.sel === "clear") { selSave([]); selRender(); document.querySelectorAll("[data-pick]").forEach(x => { x.textContent = "Agregar a mi selección"; x.setAttribute("aria-pressed", "false"); }); }
+});
 function trialHTML(t) {
   return `<div class="art"><div class="art-side"><span class="lvl">${esc(t.status)}</span>${t.local ? "Sede en " + esc(countryName()) + "<br>" : ""}N2, investigación</div>
     <div><div class="t"><a href="${t.url}" target="_blank" rel="noopener">${esc(t.title)}</a></div>
@@ -142,6 +192,11 @@ function evidenceListHTML(articles, retracted, title = "Artículos recuperados")
   if (retracted?.length) h += `<div class="notice warn">Se excluyeron ${plural(retracted.length, "artículo retractado", "artículos retractados")}: ${retracted.map(r => "PMID " + r.pmid).join(", ")}.</div>`;
   h += `<p class="log">El "nivel inicial" es el punto de partida de GRADE según el diseño; no incluye la evaluación de sesgos, inconsistencia ni imprecisión. El nivel máximo N lo fija la página y la IA no puede subirlo.</p>`;
   return h;
+}
+// Enlaces para abrir cada búsqueda exacta en PubMed: verificar, ampliar o ver todos los resultados.
+function verifyLinksHTML(log) {
+  const ok = (log || []).filter(l => !l.error && l.term);
+  return ok.length ? `<p class="verify-links"><strong>Verificar en PubMed:</strong> ${ok.map(l => `<a href="${pubmedSearchURL(l.term)}" target="_blank" rel="noopener">${esc(l.label)} (${l.found})</a>`).join(" ")}</p>` : "";
 }
 function logHTML(log, how) {
   return `<details class="log"><summary>Registro de búsqueda, para reproducirla</summary><ul>${log.map(l =>
@@ -532,7 +587,7 @@ const toQueries = searches => searches.flatMap(b => buildQueries(/artificial int
 function pickForAI(articles, n) {
   const groups = new Map(); for (const a of articles) { const k = (a.found || "").replace(/^[^:]*:\s*/, ""); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
   // Orden de los grupos: el de la búsqueda más prioritaria primero (los patrones clínicos van antes que las búsquedas de la IA).
-  const lists = [...groups.values()].map(g => g.sort((x, y) => x.rank - y.rank || (+y.year || 0) - (+x.year || 0)))
+  const lists = [...groups.values()].map(g => g.sort((x, y) => x.rank - y.rank || (y.tier || 0) - (x.tier || 0) || (+y.year || 0) - (+x.year || 0))) // a igual diseño, revista de primer nivel primero
     .sort((a, b) => Math.min(...a.map(x => x.qi ?? 99)) - Math.min(...b.map(x => x.qi ?? 99)));
   const out = []; for (let i = 0; out.length < n && lists.some(l => l.length > i); i++) for (const l of lists) { if (l[i] && out.length < n && !out.includes(l[i])) out.push(l[i]); }
   return out;
@@ -876,6 +931,7 @@ $("caso-btn").onclick = async () => {
     claudeCtx.caso = { caseText: di.text, calcs: calcsAll, memoText: memo, labelsText: lab.text, articles: forAI, analysis: cleanAnalysis, pending: rv.pending };
     out.hidden = false;
     const resumen = summaryHTML({ text: rv.text, calcs, crit, pat, st, cap, rv });
+    setTimeout(() => fillImpact(ev.articles), 0); // impacto de la evidencia consultada (NIH iCite)
     // Orden: primero lo que decide (resumen, análisis, cálculos), luego el razonamiento y las fuentes, al final la auditoría.
     out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${resumen}${capacityHTML(cap)}${memoHTML(memos)}<h2 class="res-section">Análisis completo</h2>${an.html}${ktHTML}${calcHTML}${preguntas}
       <details class="fold"><summary>Razonamiento de la junta, fármacos y calidad de la evidencia</summary>${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${labelsHTML(lab)}${ixModel}${gradeHTML(forAI)}</details>
@@ -1159,7 +1215,7 @@ async function runLibrary(queryOverride, saved) {
     ];
     const sec = (id, title, body, note = "") => `<section id="bib-${id}" class="bib-sec"><h2 class="group-title">${esc(title)}</h2>${note ? `<p class="src-note">${note}</p>` : ""}${body}</section>`;
     const none = r => r && r.status === "rejected" ? `<p class="src-note">Fuente no disponible en este momento.</p>` : `<p class="src-note">Sin resultados para esta búsqueda.</p>`;
-    let html = ""; const toc = [];
+    let html = verifyLinksHTML(ev.log); const toc = [];
     for (const [id, title, list] of groups) {
       if (!list.length) continue;
       toc.push([id, `${title}, ${list.length}`]);
@@ -1192,7 +1248,7 @@ async function runLibrary(queryOverride, saved) {
 
     $("ev-indice").hidden = false;
     $("ev-indice").innerHTML = `<span class="hint">Ir a:</span> ` + toc.map(([id, t]) => `<a href="#bib-${id}" data-bib="${id}">${esc(t)}</a>`).join("");
-    $("ev-resultados").innerHTML = html;
+    $("ev-resultados").innerHTML = html; fillImpact(A); selRender();
     const newCount = saved?.seen ? A.filter(a => !seen.has(a.pmid)).length : 0;
     if (saved) {
       const all = topicsLoad(); const i = all.findIndex(x => x.query === saved.query);
@@ -1221,7 +1277,7 @@ $("ev-guardar").onclick = () => {
   const t = topicsLoad().filter(x => x.query !== lastEvidence.query);
   t.unshift({ tema: $("ev-texto").value.trim() || lastEvidence.query, query: lastEvidence.query, focus: lastEvidence.focus, seen: lastEvidence.articles.map(a => a.pmid), last: new Date().toISOString() });
   $("ev-guardado").textContent = topicsSave(t) ? "Guardado. La próxima vez se marcará lo nuevo." : "Este navegador no permite guardar.";
-  renderTopics();
+  renderTopics(); selRender();
 };
 renderTopics();
 
@@ -1249,6 +1305,14 @@ $("ev-ia-btn").onclick = () => {
 // NOVEDADES (modo M4 / Track C)
 // =====================================================================
 let lastFrontier = null;
+// Agrupa lo reciente: guías primero, luego revistas de primer nivel, luego el resto; dentro, lo más nuevo arriba.
+function newsHTML(articles) {
+  const byDate = (a, b) => String(b.entrez || b.year).localeCompare(String(a.entrez || a.year));
+  const G = [["Guías y consensos", articles.filter(a => a.level === "guia")],
+    ["En revistas de primer nivel", articles.filter(a => a.level !== "guia" && a.tier === 2)],
+    ["Metaanálisis, ensayos y otros estudios", articles.filter(a => a.level !== "guia" && a.tier !== 2)]];
+  return G.filter(([, l]) => l.length).map(([t, l]) => `<h2 class="group-title">${esc(t)}, ${l.length}</h2>` + l.sort(byDate).map(a => articleHTML(a).replace('<div class="t">', `<p class="when">${a.entrez ? `Ingresó a PubMed hace ${plural(daysAgo(a.entrez), "día", "días")}` : esc(a.year)}</p><div class="t">`)).join("")).join("");
+}
 $("nov-form").addEventListener("submit", async e => {
   e.preventDefault();
   const text = $("nov-texto").value.trim(); if (!text) return;
@@ -1257,24 +1321,48 @@ $("nov-form").addEventListener("submit", async e => {
   try {
     const q = await toPubmedQuery(text);
     const qb = $("nov-query"); qb.hidden = false; qb.className = "query-box"; qb.innerHTML = `<p>Búsqueda usada, ${esc(q.how)}: <code>${esc(q.query)}</code></p>`;
-    const years = settings.YEARS_FRONTIER;
+    const months = +$("nov-meses").value || 12; const since = new Date(); since.setMonth(since.getMonth() - months);
     const [ev, trials, pre] = await Promise.all([
-      sources.searchPubmed(buildQueries(q.query, { years, focus: "general", retmax: 5 }).filter(x => x.key !== "otros")),
+      sources.searchPubmed(buildQueries(q.query, { focus: "novedades", since, retmax: 8 })),
       sources.searchTrials(q.query.replace(/["()]/g, "").replace(/\bAND\b|\bOR\b/g, " ").trim(), { countryFirst: settings.COUNTRY }).catch(() => []),
-      sources.searchPreprints(q.query, { years }).catch(() => []),
+      sources.searchPreprints(q.query, { years: Math.max(1, Math.ceil(months / 12)) }).catch(() => []),
     ]);
     lastFrontier = { topic: text, articles: ev.articles, trials };
-    let h = `<p class="hint">Ventana: publicaciones de ${new Date().getFullYear() - years} a la fecha, ${today()}.</p>`;
-    h += evidenceListHTML(ev.articles, ev.retracted, "Publicaciones recientes");
+    let h = `<p class="hint">Ventana: ingresados a PubMed desde el ${since.getDate()}/${since.getMonth() + 1}/${since.getFullYear()} hasta hoy, ${today()}.</p>${verifyLinksHTML(ev.log)}`;
+    h += ev.articles.length ? newsHTML(ev.articles) : `<div class="notice warn">Nada nuevo en PubMed en ese periodo con esta búsqueda. Pruebe una ventana más amplia o términos más generales.</div>`;
+    if (ev.retracted?.length) h += `<div class="notice warn">Se excluyeron ${plural(ev.retracted.length, "artículo retractado", "artículos retractados")}.</div>`;
     h += `<h2 class="group-title">Ensayos clínicos reclutando, ${trials.length}</h2>` + (trials.length ? trials.map(trialHTML).join("") : "<p>Ninguno encontrado.</p>");
     h += `<h2 class="group-title">Preprints sin revisión por pares, ${pre.length}</h2>` + (pre.length ? pre.map(p =>
       `<div class="art"><div class="art-side"><span class="lvl">Preprint</span>N3, solo hipótesis</div><div><div class="t"><a href="${p.url}" target="_blank" rel="noopener">${esc(p.title)}</a></div><p class="m">${esc(p.date)}${p.doi ? ", DOI " + esc(p.doi) : ""}</p></div></div>`).join("") : "<p>Ninguno encontrado.</p>");
     h += logHTML(ev.log, q.how);
-    $("nov-resultados").innerHTML = h;
+    $("nov-resultados").innerHTML = h; fillImpact(ev.articles); selRender();
     if ((ev.articles.length || trials.length) && settings.ACCESS_CODE) $("nov-ia-zona").hidden = false;
   } catch (e) { show(st, esc(e.message), "alert"); }
   finally { busy(btn, false); }
 });
+// Revisa todos los temas guardados de una vez: solo lo que ingresó a PubMed desde la última consulta de cada tema.
+$("nov-mis").onclick = async () => {
+  const btn = $("nov-mis"); const st = $("nov-estado"); const topics = topicsLoad();
+  if (!topics.length) { show(st, "Todavía no tiene temas guardados. En la Biblioteca, busque un tema y pulse «Guardar este tema».", "warn"); return; }
+  busy(btn, true, "Revisando…"); $("nov-resultados").innerHTML = ""; st.hidden = true; $("nov-ia-zona").hidden = true;
+  let h = "", total = 0; const all = [];
+  try {
+    for (const [i, t] of topics.entries()) {
+      btn.textContent = `Revisando ${i + 1} de ${topics.length}…`;
+      const since = t.last ? new Date(t.last) : new Date(Date.now() - 90 * 864e5); since.setDate(since.getDate() - 1);
+      try {
+        const ev = await sources.searchPubmed(buildQueries(t.query, { focus: "novedades", since, retmax: 6 }));
+        const seen = new Set(t.seen || []); const fresh = ev.articles.filter(a => !seen.has(a.pmid));
+        total += fresh.length; all.push(...fresh);
+        h += `<section class="bib-sec"><h2 class="group-title">${esc(t.tema)}: ${fresh.length ? plural(fresh.length, "novedad", "novedades") : "nada nuevo"}</h2><p class="hint">Desde el ${since.getDate()}/${since.getMonth() + 1}/${since.getFullYear()}.</p>${verifyLinksHTML(ev.log)}${fresh.length ? newsHTML(fresh) : ""}</section>`;
+        t.seen = [...new Set([...(t.seen || []), ...ev.articles.map(a => a.pmid)])].slice(-500); t.last = new Date().toISOString();
+      } catch (e) { h += `<section class="bib-sec"><h2 class="group-title">${esc(t.tema)}</h2><p class="src-note">No se pudo consultar ahora (${esc(e.message)}).</p></section>`; }
+    }
+    topicsSave(topics);
+    show(st, total ? `${plural(total, "artículo nuevo", "artículos nuevos")} en ${plural(topics.length, "tema guardado", "temas guardados")}.` : "Nada nuevo en sus temas guardados desde la última revisión.", total ? "ok" : "");
+    $("nov-resultados").innerHTML = h; fillImpact(all); selRender();
+  } finally { busy(btn, false); }
+};
 $("nov-ia-btn").onclick = () => {
   if (!lastFrontier) return;
   const items = lastFrontier.articles.slice(0, settings.MAX_EVIDENCE_FOR_AI);

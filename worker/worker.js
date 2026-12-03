@@ -169,7 +169,7 @@ function allProviders(env) {
 const tasksOf = env => Object.keys(allProviders(env)).filter(t => /^[a-z_]{3,20}$/.test(t));
 const MAX_IMAGE_CHARS = 1_800_000; // ~1.3 MB por imagen (la página las reduce antes de enviarlas)
 
-const PROXY_HOSTS = new Set(["eutils.ncbi.nlm.nih.gov", "clinicaltrials.gov", "www.ebi.ac.uk", "api.fda.gov", "clinicaltables.nlm.nih.gov", "api-v3.monarchinitiative.org", "wsearch.nlm.nih.gov"]);
+const PROXY_HOSTS = new Set(["eutils.ncbi.nlm.nih.gov", "clinicaltrials.gov", "www.ebi.ac.uk", "api.fda.gov", "clinicaltables.nlm.nih.gov", "api-v3.monarchinitiative.org", "wsearch.nlm.nih.gov", "icite.od.nih.gov", "api.openalex.org"]);
 const MAX_INPUT_CHARS = 40000;   // ~10k tokens: protege la cuota gratuita
 const MAX_OUTPUT_TOKENS = 4000;
 
@@ -343,14 +343,14 @@ export default {
           DEAD.delete(m); return [m, out ? "responde" : "sin respuesta"]; }
         catch (e) { const msg = String(e?.message || e); if (GONE.test(msg)) DEAD.set(m, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) }); return [m, "error: " + msg.slice(0, 140)]; }
       }));
-      return json({ ok: true, version: "1.19", probe: Object.fromEntries(res) }, 200, cors);
+      return json({ ok: true, version: "1.20", probe: Object.fromEntries(res) }, 200, cors);
     }
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.19", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.20", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

@@ -9,6 +9,7 @@ import { drugsFromText } from "../js/dict.js";
 import { safetyFixes } from "../js/safety.js";
 import { ROLE_IDS, TASKS, catOf, bestAssignment, repUpdate, repScore, getAssign, DEFAULT_ASSIGN } from "../js/roles.js";
 import { EXAM_CASES, scoreExam, matches } from "../js/exam.js";
+import { vancouver, journalTier, keyFindings, toRIS, toBibTeX, fetchCitations, impactText, pubmedSearchURL, TOP_JOURNALS } from "../js/scholar.js";
 import { criticalMissing } from "../js/labs.js";
 import { readFileSync } from "node:fs";
 import * as PR from "../js/prompts.js";
@@ -278,7 +279,7 @@ await t("Europe PMC: libros de referencia, español y acceso abierto", async () 
 });
 await t("Enfoques de la Biblioteca incluyen Cochrane", () => {
   const q = buildQueries("metformin", { focus: "bib_tx", guideYears: 8, now: new Date("2026-12-02") });
-  assert.deepEqual(q.map(x => x.key), ["guia", "cochrane", "ma", "eca"]); assert.match(q[1].term, /Cochrane Database Syst Rev/);
+  assert.deepEqual(q.map(x => x.key), ["guia", "cochrane", "top", "ma", "eca"]); assert.match(q[1].term, /Cochrane Database Syst Rev/);
 });
 await t("El Worker deja pasar MedlinePlus", async () => {
   globalThis.fetch = async () => new Response("<x/>", { status: 200 });
@@ -625,7 +626,7 @@ await t("Worker: un modelo retirado de Cloudflare se salta solo y no se vuelve a
 await t("Worker: la prueba de modelos dice cuáles responden", async () => {
   _resetDead(); const AI = { run: async m => { if (/glm-4\.7/.test(m)) throw new Error("5035: Model is not available"); return { response: "OK" }; } };
   const h = await (await worker.fetch(req("/api/health?probe=1"), { ...env, AI })).json();
-  assert.equal(h.version, "1.19"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
+  assert.equal(h.version, "1.20"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
   _resetDead();
 });
 await t("Continuación: si el modelo reinicia la tabla, no se duplica", () => {
@@ -767,6 +768,52 @@ await t("Reputación por tema y temas de cada tipo de objeción", () => {
   assert.ok(repScore(store, "m", "farmacologia") < 0.4); repUpdate(store, "m", "evidencia", true); assert.ok(repScore(store, "m", "evidencia") > 0.5);
   assert.equal(catOf("dosis_sin_verificar"), "farmacologia"); assert.equal(catOf("cita_desviada"), "evidencia"); assert.equal(catOf("omision_peligrosa"), "seguridad");
   assert.deepEqual(getAssign(store).map, DEFAULT_ASSIGN); assert.equal(new Set(Object.values(DEFAULT_ASSIGN)).size, 6);
+});
+
+console.log("Versión 3.12: biblioteca académica");
+const ART = { pmid: "33146798", title: "Meta-analysis of CT and MRI for differentiation of autoimmune pancreatitis from pancreatic adenocarcinoma", journal: "Eur Radiol", year: "2021", month: "Jun",
+  volume: "31", issue: "6", pages: "3427-3438", doi: "10.1007/s00330-020-07416-6", authorList: ["Ha J", "Choi SH", "Byun JH", "Kim KW", "Kim SY", "Kim JH", "Kim HJ"],
+  abstract: "OBJECTIVES: To compare CT and MRI.\nRESULTS: Of the 856 articles screened, 11 eligible articles are remained. The meta-analytic summary sensitivity and specificity of CT were 59% (95% confidence interval [CI], 41-75%) and 99% (95% CI, 88-100%), respectively, while those of MRI were 84% (95% CI, 68-93%) and 97% (95% CI, 87-99%).\nCONCLUSIONS: MRI had higher sensitivity." };
+await t("Cita Vancouver: seis autores y et al, revista, año, volumen(número):páginas, DOI y PMID", () => {
+  assert.equal(vancouver(ART), "Ha J, Choi SH, Byun JH, Kim KW, Kim SY, Kim JH, et al. Meta-analysis of CT and MRI for differentiation of autoimmune pancreatitis from pancreatic adenocarcinoma. Eur Radiol. 2021 Jun;31(6):3427-3438. doi:10.1007/s00330-020-07416-6. PMID: 33146798.");
+});
+await t("Revistas: primer nivel, mexicanas indexadas y otras", () => {
+  assert.equal(journalTier("N Engl J Med"), 2); assert.equal(journalTier("Diabetes Care"), 2); assert.equal(journalTier("Mayo Clin Proc"), 2);
+  assert.equal(journalTier("Gac Med Mex"), 1); assert.equal(journalTier("Cureus"), 0); assert.ok(TOP_JOURNALS.length >= 50);
+});
+await t("Cifras textuales: oraciones con resultados, copiadas tal cual del resumen", () => {
+  const k = keyFindings(ART.abstract);
+  assert.ok(k.length >= 1); assert.ok(k.some(x => x.includes("59% (95% confidence interval [CI], 41-75%)")));
+  for (const x of k) assert.ok(ART.abstract.includes(x), x); // nada inventado: cada oración existe en el resumen
+});
+await t("Exportar: RIS y BibTeX con los datos de PubMed", () => {
+  const ris = toRIS([ART]); assert.match(ris, /TY {2}- JOUR/); assert.match(ris, /AU {2}- Ha J/); assert.match(ris, /DO {2}- 10\.1007/); assert.match(ris, /ER {2}- /);
+  const bib = toBibTeX([ART]); assert.match(bib, /@article\{ha2021_33146798,/); assert.match(bib, /pages = \{3427-3438\}/);
+});
+await t("Impacto: NIH iCite y, si falla, Europe PMC", async () => {
+  const getText = async u => { if (/icite/.test(u)) return JSON.stringify({ data: [{ pmid: 33146798, citation_count: 120, relative_citation_ratio: 3.4 }] });
+    return JSON.stringify({ resultList: { result: [{ pmid: "1", citedByCount: 7 }] } }); };
+  const m = await fetchCitations(["33146798", "1"], getText);
+  assert.equal(m.get("33146798").cites, 120); assert.equal(m.get("1").cites, 7); assert.equal(m.get("1").source, "Europe PMC");
+  assert.match(impactText(m.get("33146798")), /Citado 120 veces; RCR 3\.4, muy citado/);
+  const down = await fetchCitations(["5"], async () => { throw new Error("sin red"); }); assert.equal(down.size, 0);
+});
+await t("Búsquedas: grupo de revistas de primer nivel y ventana por fecha de ingreso a PubMed", () => {
+  const q = buildQueries("metformin", { focus: "novedades", since: new Date(2026, 5, 3), retmax: 8 });
+  assert.deepEqual(q.map(x => x.key), ["guia", "top", "ma", "eca"]);
+  assert.match(q[1].term, /"N Engl J Med"\[ta\]/); assert.match(q[0].term, /"2026\/06\/03"\[edat\]/);
+  assert.match(pubmedSearchURL(q[1].term), /^https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/\?term=/);
+});
+await t("PubMed: se leen autores completos, volumen, páginas, PMC, fecha de ingreso y sociedad", async () => {
+  const { DOMParser } = await import("@xmldom/xmldom");
+  const xml = `<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>1</PMID><Article><Journal><JournalIssue><Volume>47</Volume><Issue>Suppl 1</Issue><PubDate><Year>2024</Year><Month>Jan</Month></PubDate></JournalIssue><ISOAbbreviation>Diabetes Care</ISOAbbreviation></Journal>
+    <ArticleTitle>9. Pharmacologic Approaches to Glycemic Treatment: Standards of Care in Diabetes-2024.</ArticleTitle><Pagination><MedlinePgn>S158-S178</MedlinePgn></Pagination>
+    <AuthorList><Author><CollectiveName>American Diabetes Association Professional Practice Committee</CollectiveName></Author></AuthorList><PublicationTypeList><PublicationType>Journal Article</PublicationType></PublicationTypeList></Article></MedlineCitation>
+    <PubmedData><History><PubMedPubDate PubStatus="entrez"><Year>2023</Year><Month>12</Month><Day>11</Day></PubMedPubDate></History><ArticleIdList><ArticleId IdType="pmc">PMC10725810</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>`;
+  const a = parsePubmedXML(new DOMParser().parseFromString(xml, "text/xml"))[0];
+  assert.equal(a.volume, "47"); assert.equal(a.pages, "S158-S178"); assert.equal(a.pmcid, "PMC10725810"); assert.equal(a.entrez, "2023-12-11");
+  assert.match(a.society, /American Diabetes Association/); assert.equal(a.tier, 2); assert.equal(a.level, "guia");
+  assert.match(vancouver(a), /^American Diabetes Association Professional Practice Committee\. 9\. Pharmacologic/);
 });
 
 console.log("Sintaxis");

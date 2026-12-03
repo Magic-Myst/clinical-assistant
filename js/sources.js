@@ -1,3 +1,4 @@
+import { journalTier, TOP_JOURNALS_FILTER } from "./scholar.js?v=3.12";
 // Búsqueda en vivo: PubMed (E-utilities), ClinicalTrials.gov (API v2) y Europe PMC (preprints).
 // Este módulo no usa IA. Recibe una función getText(url) para poder pasar por el Worker
 // y un parseXML(texto) (DOMParser en el navegador) para leer las respuestas de PubMed.
@@ -39,19 +40,22 @@ export const FOCUS_BUCKETS = {
   pronostico: ["guia", "ma", "px"],
   general: ["guia", "ma", "eca", "otros"],
   guia: ["guia", "ma"],           // usados por el análisis de caso
-  caso_tx: ["ma", "eca"],
-  caso_dx: ["dx", "ma"],
-  bib_panorama: ["guia", "cochrane", "ma", "rev"],
-  bib_dx: ["guia", "dx", "ma"],
-  bib_tx: ["guia", "cochrane", "ma", "eca"],
-  bib_px: ["guia", "px", "ma"],
-  bib_farmacos: ["guia", "eca", "ma"],
+  caso_tx: ["ma", "top", "eca"],
+  caso_dx: ["dx", "top", "ma"],
+  bib_panorama: ["guia", "cochrane", "top", "ma", "rev"],
+  bib_dx: ["guia", "top", "dx", "ma"],
+  bib_tx: ["guia", "cochrane", "top", "ma", "eca"],
+  bib_px: ["guia", "top", "px", "ma"],
+  bib_farmacos: ["guia", "top", "eca", "ma"],
+  novedades: ["guia", "top", "ma", "eca"],
 };
 
-export function buildQueries(q, { years = 5, guideYears = years, focus = "general", retmax = 5, terms = [], now = new Date() } = {}) {
+export function buildQueries(q, { years = 5, guideYears = years, focus = "general", retmax = 5, terms = [], now = new Date(), since = null } = {}) {
   const y0 = now.getFullYear() - years;
-  const date = `("${y0}"[dp] : "3000"[dp])`;
-  const gdate = `("${now.getFullYear() - Math.max(years, guideYears)}"[dp] : "3000"[dp])`;
+  // "since": ventana por fecha de ingreso a PubMed (para Novedades); si no, por año de publicación.
+  const ymd = d => `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+  const date = since ? `("${ymd(since)}"[edat] : "3000"[edat])` : `("${y0}"[dp] : "3000"[dp])`;
+  const gdate = since ? date : `("${now.getFullYear() - Math.max(years, guideYears)}"[dp] : "3000"[dp])`;
   const base = `(${q.trim()})`;
   const all = {
     guia: { label: "Guías", term: `${base} AND (guideline[pt] OR practice guideline[pt] OR consensus[ti] OR "position statement"[ti] OR "standards of care"[ti] OR guideline*[ti]) AND ${gdate} ${HUMANS}` },
@@ -62,6 +66,7 @@ export function buildQueries(q, { years = 5, guideYears = years, focus = "genera
     otros: { label: "Otros estudios recientes", term: `${base} AND ${date} ${HUMANS}` },
     cochrane: { label: "Revisiones Cochrane", term: `${base} AND "Cochrane Database Syst Rev"[ta] AND ${gdate} ${HUMANS}` },
     rev: { label: "Revisiones narrativas recientes", term: `${base} AND review[pt] NOT systematic[sb] AND ${date} ${HUMANS}` },
+    top: { label: "Revistas de primer nivel", term: `${base} AND ${TOP_JOURNALS_FILTER} AND ${date} ${HUMANS}` },
   };
   return (FOCUS_BUCKETS[focus] || FOCUS_BUCKETS.general).map(k => ({ key: k, ...all[k], terms, retmax: k === "otros" ? Math.min(3, retmax) : retmax }));
 }
@@ -110,6 +115,19 @@ export function parsePubmedXML(doc) {
     for (const id of art.getElementsByTagName("ArticleId")) if (id.getAttribute("IdType") === "doi") doi = textOf(id);
     const corr = [...art.getElementsByTagName("CommentsCorrections")].map(c => c.getAttribute("RefType"));
     const lang = textOf(art.getElementsByTagName("Language")[0]);
+    // Datos para una cita formal y para verificar: autores completos, volumen, páginas, PMC, fecha de ingreso, sociedad.
+    const authorList = [...art.getElementsByTagName("Author")].map(a => { const ln = textOf(a.getElementsByTagName("LastName")[0]); const ini = textOf(a.getElementsByTagName("Initials")[0]); return ln ? `${ln} ${ini}`.trim() : textOf(a.getElementsByTagName("CollectiveName")[0]); }).filter(Boolean);
+    const society = [...art.getElementsByTagName("CollectiveName")].map(textOf).filter(Boolean)[0] || "";
+    const ji = art.getElementsByTagName("JournalIssue")[0];
+    const volume = textOf(ji?.getElementsByTagName("Volume")[0]), issue = textOf(ji?.getElementsByTagName("Issue")[0]);
+    const month = textOf(art.getElementsByTagName("PubDate")[0]?.getElementsByTagName("Month")[0]);
+    const pages = textOf(art.getElementsByTagName("MedlinePgn")[0]) || textOf(art.getElementsByTagName("ELocationID")[0]);
+    let pmcid = ""; for (const id of art.getElementsByTagName("ArticleId")) if (id.getAttribute("IdType") === "pmc") pmcid = textOf(id);
+    let entrez = "";
+    for (const d of art.getElementsByTagName("PubMedPubDate")) if (/^(entrez|pubmed)$/.test(d.getAttribute("PubStatus") || "") && !entrez) {
+      const y = textOf(d.getElementsByTagName("Year")[0]), m = textOf(d.getElementsByTagName("Month")[0]), dd = textOf(d.getElementsByTagName("Day")[0]);
+      if (y) entrez = `${y}-${String(m || 1).padStart(2, "0")}-${String(dd || 1).padStart(2, "0")}`;
+    }
 
     const flags = [];
     const retracted = pubTypes.some(p => /retracted publication/i.test(p)) || corr.includes("RetractionIn");
@@ -127,7 +145,9 @@ export function parsePubmedXML(doc) {
     if (lv.key === "otro" && /\b(cohort|retrospective|prospective|case-control|registry|population-based|nationwide|database study)\b/i.test(absAll)) lv = LEVELS.find(l => l.key === "obs");
     if (lv.key === "ma" && !/systematic|meta-?analy|pooled|prisma|searched|databases|medline|embase|cochrane/i.test(absAll)) lv = LEVELS.find(l => l.key === "rev");
     out.push({
-      pmid, title, journal, year, doi, pubTypes, retracted, flags,
+      pmid, title, journal, year, doi, pubTypes, retracted, flags, authorList, society, volume, issue, month, pages, pmcid, entrez,
+      tier: journalTier(journal),
+      pmcUrl: pmcid ? `https://pmc.ncbi.nlm.nih.gov/articles/${pmcid}/` : "",
       authors: authors.join(", ") + (nAuthors > 3 ? " et al." : ""),
       level: lv.key, rank: lv.rank, levelLabel: lv.label, grade: lv.grade,
       ntier: flags.some(f => /preprint/.test(f)) ? "N3" : lv.ntier,
@@ -189,7 +209,7 @@ export function createSources({ getText, parseXML }) {
     if (relaxed) offTopic = [];
     for (const a of arts) { a.found = ids.get(a.pmid) || ""; a.qi = qIndex.has(a.pmid) ? qIndex.get(a.pmid) : 99; }
     const kept = arts.filter(a => !a.retracted && !offTopic.includes(a))
-      .sort((a, b) => a.rank - b.rank || (+b.year || 0) - (+a.year || 0));
+      .sort((a, b) => a.rank - b.rank || (b.tier || 0) - (a.tier || 0) || (+b.year || 0) - (+a.year || 0)); // diseño, luego revista, luego año
     return { articles: kept, retracted, offTopic, relaxed, log };
   }
 

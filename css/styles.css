@@ -413,3 +413,18 @@ table.roles th, table.roles td { padding: var(--space-2xs) var(--space-xs); bord
 table.roles th { font-weight: 600; color: var(--color-ink-2); }
 table.roles .fp { color: var(--color-muted); }
 table.roles td:first-child { min-width: 9rem; overflow-wrap: anywhere; }
+
+/* Biblioteca académica */
+.tier { display: block; margin-top: var(--space-2xs); font-weight: 600; color: var(--color-accent-deep); }
+.tier-1 { color: var(--color-ink-2); }
+.impact { color: var(--color-ink-2); }
+.impact:empty { display: none; }
+.kf { margin: var(--space-2xs) 0; padding-left: 1.2em; }
+.kf li { margin-bottom: var(--space-2xs); max-width: var(--measure); }
+.art-tools { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-xs); }
+.art-tools [aria-pressed="true"] { background: var(--color-accent-tint, var(--surface)); border-color: var(--color-accent); }
+.verify-links { margin: 0 0 var(--space-md); font-size: var(--text-sm); }
+.verify-links a { margin-right: var(--space-sm); white-space: nowrap; }
+.when { margin: 0 0 var(--space-2xs); font-size: var(--text-sm); font-weight: 600; color: var(--color-accent-deep); }
+.sel-list { margin: var(--space-sm) 0; padding-left: 1.4em; }
+.sel-list li { margin-bottom: var(--space-xs); max-width: var(--measure); }

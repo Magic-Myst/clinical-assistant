@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%232f5bd3'/><path d='M42 20h16v22h22v16H58v22H42V58H20V42h22z' fill='%23fbfcfe'/></svg>">
   <link rel="preload" href="fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/familjen-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/styles.css?v=3.11">
+  <link rel="stylesheet" href="css/styles.css?v=3.12">
 </head>
 <body>
   <header class="bar">
@@ -155,6 +155,7 @@
         </div>
         <div class="actions-row"><button class="btn btn-small" id="ev-guardar" type="button">Guardar este tema</button><span class="hint" id="ev-guardado"></span></div>
       </div>
+      <div class="sel-zona" hidden></div>
       <div id="ev-estado" class="notice" hidden></div>
       <nav id="ev-indice" class="toc" hidden aria-label="Fuentes"></nav>
       <div id="ev-resultados"></div>
@@ -173,13 +174,20 @@
     <section id="tab-novedades" class="panel" role="tabpanel" aria-labelledby="t-novedades" hidden>
       <div class="panel-head">
         <h1>Qué hay de nuevo</h1>
-        <p class="lead">Guías, metaanálisis y ensayos de los últimos dos años, ensayos que están reclutando (primero los que tienen sede en México) y preprints, que aún no pasan revisión por pares.</p>
+        <p class="lead">Lo que ingresó a PubMed en el periodo que elija, de lo más reciente a lo más antiguo: primero guías y consensos, luego lo publicado en revistas de primer nivel, después metaanálisis y ensayos. También los ensayos que están reclutando (primero con sede en México) y los preprints, que aún no pasan revisión por pares.</p>
       </div>
       <form id="nov-form" class="search-form">
         <label class="visually-hidden" for="nov-texto">Tema</label>
         <input id="nov-texto" name="tema" type="text" placeholder="Tratamiento de MASLD, hígado graso metabólico">
         <button class="btn btn-primary" id="nov-btn" type="submit">Buscar novedades</button>
       </form>
+      <div class="filters">
+        <label>Ingresados a PubMed en los últimos
+          <select id="nov-meses" name="meses"><option value="3">3 meses</option><option value="6">6 meses</option><option value="12" selected>12 meses</option><option value="24">24 meses</option></select>
+        </label>
+        <button class="btn" id="nov-mis" type="button">Revisar todos mis temas guardados</button>
+      </div>
+      <div class="sel-zona" hidden></div>
       <div id="nov-query" class="query-box" hidden></div>
       <div id="nov-estado" class="notice" hidden></div>
       <div id="nov-resultados"></div>
@@ -269,11 +277,11 @@
   <footer class="foot">
     <div class="container">
       <p><strong>Borrador de apoyo a la decisión clínica.</strong> No es un diagnóstico ni una prescripción y no sustituye el juicio del médico tratante. Verifique dosis y umbrales en la guía o la información para prescribir vigente.</p>
-      <p class="ver">Versión 3.11</p>
+      <p class="ver">Versión 3.12</p>
     </div>
   </footer>
 
   <noscript><p class="container">Esta herramienta necesita JavaScript activado.</p></noscript>
-  <script type="module" src="js/app.js?v=3.11"></script>
+  <script type="module" src="js/app.js?v=3.12"></script>
 </body>
 </html>

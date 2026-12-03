@@ -205,6 +205,14 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.12: biblioteca académica (Worker 1.20 opcional)
+- **Revistas de primer nivel:** lista curada de más de 50 revistas (NEJM, Lancet, JAMA, BMJ, Ann Intern Med, Mayo Clin Proc, Cochrane, Diabetes Care, Lancet Diabetes Endocrinol, J Hepatol, Kidney Int, Circulation, J Clin Oncol, entre otras), con un grupo de búsqueda propio y una marca en cada artículo. Las revistas mexicanas indexadas se marcan aparte. A igual diseño, la revista de primer nivel va primero, también en el análisis de casos.
+- **Impacto verificable:** citas y RCR (índice de citación normalizado por campo) de NIH iCite, con respaldo en el conteo de citas de Europe PMC.
+- **Cada artículo es verificable:** PMID, DOI, texto completo gratuito en PMC si existe, autor institucional de las guías y fecha de ingreso a PubMed. Cada búsqueda trae un enlace para abrirla tal cual en PubMed.
+- **Para presentaciones:** cita Vancouver (ICMJE/NLM) en un clic, cifras textuales del resumen (HR, IC 95 %, %, p) copiadas tal cual y sin IA, y "Mi selección" exportable como lista Vancouver, .ris (Zotero, EndNote, Mendeley) o .bib.
+- **Novedades:** ventana de 3 a 24 meses por fecha de ingreso a PubMed, de lo más reciente a lo más antiguo: guías primero, luego revistas de primer nivel, luego el resto. Muestra "hace X días". **"Revisar todos mis temas guardados"** muestra en un clic lo nuevo de cada tema desde la última consulta.
+- Worker 1.20 (opcional): agrega iCite y OpenAlex al proxy de respaldo; la página los consulta directo.
+
 ### 3.11
 - El examen tiene 4 casos difíciles más (G a J), con 12 errores sutiles: omeprazol con clopidogrel; ibuprofeno con IECA y diurético; anemia ferropénica llamada "de enfermedad crónica" y sin estudio endoscópico; meta de HbA1c < 6.5 % y glibenclamida en una adulta mayor frágil con hipoglucemias; hipotiroidismo subclínico llamado "franco"; citas con la cifra cambiada. También tiene frases correctas que parecen error, para medir quién objeta de más. En total son 10 casos y 31 errores.
 - Los puntajes con pocos casos se suavizan: 1 de 1 ya no cuenta como perfecto.
