@@ -1,19 +1,20 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.17";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.17";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.17";
-import * as P from "./prompts.js?v=3.17";
-import { deidentify } from "./deid.js?v=3.17";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.17";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.17";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.17";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.17";
-import { safetyFixes } from "./safety.js?v=3.17";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.17";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.17";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.17";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.17";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.17";
-import { shrinkImage } from "./images.js?v=3.17";
+import { loadSettings, saveSettings } from "./config.js?v=3.18";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.18";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.18";
+import * as P from "./prompts.js?v=3.18";
+import { deidentify } from "./deid.js?v=3.18";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.18";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.18";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.18";
+import { createVademecum, sanitizeFicha, findDrugNames, SECTIONS, COFEPRIS_VISOR } from "./vademecum.js?v=3.18";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.18";
+import { safetyFixes } from "./safety.js?v=3.18";
+import { drugsFromText, translateQuery, looksSpanish, DRUG_NAMES } from "./dict.js?v=3.18";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.18";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.18";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.18";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.18";
+import { shrinkImage } from "./images.js?v=3.18";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -97,6 +98,7 @@ function selectTab(name, push = true) {
   document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", x === btn ? "true" : "false"));
   document.querySelectorAll(".panel").forEach(p => { p.hidden = p.id !== "tab-" + btn.dataset.tab; });
   if (push) history.replaceState(null, "", "#" + btn.dataset.tab);
+  try { btn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch { /* */ } // en el celular, la pestaña activa siempre visible
 }
 document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => selectTab(b.dataset.tab)));
 window.addEventListener("hashchange", () => {
@@ -969,6 +971,7 @@ $("caso-btn").onclick = async () => {
       ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Apartados por no mencionar los términos clave o por ser de otra población (embarazo, pediatría, animales): ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
       ${logHTML(ev.log, "generada por IA a partir del caso")}</details>
       <details class="fold"><summary>Auditoría: cómo se generó y se verificó${rv.pending.length ? ` (${plural(rv.pending.length, "punto", "puntos")} por verificar)` : ""}</summary>${ficha}${reviewHTML(rv)}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
+    vadLinks($("caso-imprimible"), (st.farmacos || []).map(f => f.nombre));
     $("caso-seguimiento").hidden = false; $("seg-resultado").hidden = true; $("seg-texto").value = "";
     out.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
@@ -1119,6 +1122,7 @@ $("seg-btn").onclick = async () => {
     const an = analysisHTML(rv.text, lastCase.forAI, lastCase.trials);
     out.hidden = false;
     out.innerHTML = `<div id="seg-imprimible">${draftBanner()}${capacityHTML(capacity({ writer: r.model, fallbacks: r.fallbacks || [], rv }))}${an.html}${reviewHTML(rv)}<p class="meta">Generado con ${esc(r.model)}.</p></div>${actionsHTML("seg-imprimible")}`;
+    vadLinks($("seg-imprimible"));
     lastCase.analysis += "\n\nACTUALIZACIÓN:\n" + rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, "");
     lastCase.ctx = ctx;
   } catch (e) { onAuthError(e); out.hidden = false; out.innerHTML = `<div class="notice alert">${esc(e.message)}</div>`; }
@@ -1265,7 +1269,7 @@ async function runLibrary(queryOverride, saved) {
         ${L.boxed ? `<p class="s"><strong>Recuadro de advertencia:</strong> ${esc(L.boxed.slice(0, 500))}</p>` : ""}
         <p class="s"><strong>Dosis:</strong> ${esc(L.dosage.slice(0, 600))}…</p><p class="s"><strong>Contraindicaciones:</strong> ${esc(L.contraindications.slice(0, 400))}…</p>
         <details><summary>Ver interacciones de la ficha</summary><pre>${esc(L.interactions.slice(0, 4000))}</pre></details></div></div>` : `<p class="src-note">No se encontró ficha para "${esc(plain.split(" ")[0])}". Escriba el nombre genérico del fármaco.</p>`,
-        "Etiqueta oficial de EE. UU.; la IPP de COFEPRIS puede diferir.");
+        `Etiqueta oficial de EE. UU.; la IPP de COFEPRIS puede diferir. <a href="#vademecum" data-vad="${esc((text || plain).split(/\s+/)[0])}">Ver la ficha técnica en español en el Vademécum</a>.`);
     }
     const pv = val(pac) || [];
     toc.push(["pacientes", `Para pacientes, ${pv.length}`]);
@@ -1609,3 +1613,89 @@ selectTab(location.hash.slice(1) || "caso", false);
 fillSettings();
 updateFbCount();
 refreshStatus();
+
+
+// ---------------- Vademécum (fichas técnicas oficiales de CIMA, sin IA) ----------------
+const vad = createVademecum({ getText: (u, k) => client.getText(u, k), searchInFicha: (sec, q) => client.cimaSearch(sec, q) });
+let VAD = { groups: [] };
+async function runVademecum(q = $("vad-q").value, mode = $("vad-modo").value) {
+  const st = $("vad-estado"), btn = $("vad-btn"); $("vad-ficha").innerHTML = "";
+  if (String(q).trim().length < 3) { show(st, "Escriba al menos 3 letras.", "warn"); return; }
+  busy(btn, true, "Buscando…");
+  try {
+    const r = await vad.search(q, mode); VAD = r;
+    if (!r.groups.length) {
+      $("vad-resultados").innerHTML = "";
+      show(st, mode === "indicacion" ? `No se encontraron fichas cuya indicación mencione «${esc(q)}». Pruebe con el término que usaría una ficha técnica (por ejemplo «diabetes mellitus tipo 2», «hipertensión arterial», «insuficiencia cardiaca»).`
+        : `No se encontró «${esc(q)}». Si es una marca que solo existe en México, busque por la sal (principio activo).`, "warn");
+      return;
+    }
+    st.hidden = true;
+    $("vad-resultados").innerHTML = `<p class="hint">${plural(r.groups.length, "sal encontrada", "sales encontradas")} por ${esc(r.how)}; ${plural(r.total, "presentación", "presentaciones")} comercializadas.</p>
+      <ul class="vad-list">${r.groups.slice(0, 40).map((g, i) => `<li><button type="button" class="vad-item" data-vad-g="${i}"><span class="vad-salt">${esc(g.salt)}</span><span class="vad-sub">${g.brands.length ? esc(g.brands.join(", ")) : "Genéricos"}; ${plural(g.count, "presentación", "presentaciones")}</span></button></li>`).join("")}</ul>`;
+    if (r.groups.length === 1) openFicha(r.groups[0].rep, r.groups[0]);
+  } catch (e) { show(st, `No se pudo consultar CIMA ahora (${esc(e.message)}). Puede abrir la búsqueda directamente en <a href="https://cima.aemps.es/cima/publico/lista.html" target="_blank" rel="noopener">CIMA</a>.`, "alert"); }
+  finally { busy(btn, false); }
+}
+async function openFicha(m, g) {
+  const box = $("vad-ficha"); box.innerHTML = `<p class="hint">Abriendo la ficha técnica de ${esc(m.nombre)}…</p>`;
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
+  try {
+    const d = await vad.detail(m.nregistro); const med = d.med || m;
+    const pa = (med.principiosActivos || []).map(p => `${String(p.nombre || "").toLowerCase()}${p.cantidad ? ` ${p.cantidad} ${p.unidad || ""}` : ""}`).join(" + ");
+    const atc = (med.atcs || []).find(x => +x.nivel === 4) || (med.atcs || []).slice(-1)[0]; // el grupo terapéutico dice más que el nombre
+    const secs = SECTIONS.map(([n, t]) => { const x = d.sections.get(n); return x && x.html ? `<details class="vad-sec"${/^4\.[23]$/.test(n) ? " open" : ""}><summary>${esc(n)} ${esc(t)}</summary><div class="vad-txt">${sanitizeFicha(x.html)}</div></details>` : ""; }).join("");
+    const whole = !secs && d.sections.get("*") ? `<div class="vad-txt">${sanitizeFicha(d.sections.get("*").html)}</div>` : "";
+    const others = g && g.items.length > 1 ? `<details><summary>Otras presentaciones con la misma sal (${g.items.length - 1})</summary><ul class="vad-otras">${g.items.filter(x => x !== m).slice(0, 30).map(x => `<li><button type="button" class="btn-link" data-vad-n="${esc(x.nregistro)}">${esc(x.nombre)}</button>${x.labtitular ? `, ${esc(x.labtitular)}` : ""}</li>`).join("")}</ul></details>` : "";
+    box.innerHTML = `<article class="vad-card" id="vad-card">
+      <h2>${esc(med.nombre)}</h2>
+      <p class="m">${pa ? `<strong>Sal:</strong> ${esc(pa)}. ` : ""}${atc ? `<strong>Grupo (ATC ${esc(atc.codigo)}):</strong> ${esc(atc.nombre)}. ` : ""}${med.labtitular ? `<strong>Laboratorio:</strong> ${esc(med.labtitular)}. ` : ""}${med.receta ? "Con receta." : "Sin receta."}${med.triangulo ? " Bajo seguimiento adicional de seguridad." : ""}${med.psum ? " <strong>Con problemas de suministro en España.</strong>" : ""}</p>
+      ${secs || whole || `<p class="notice warn">Esta ficha no está disponible por secciones. Ábrala completa en los enlaces de abajo.</p>`}
+      <p class="vad-links"><a href="${esc(d.ftHtml)}" target="_blank" rel="noopener">Ficha técnica completa</a>${d.ftPdf ? ` <a href="${esc(d.ftPdf)}" target="_blank" rel="noopener">Ficha en PDF</a>` : ""} <a href="${esc(d.web)}" target="_blank" rel="noopener">Ver en CIMA</a> <a href="${COFEPRIS_VISOR}" target="_blank" rel="noopener">Registro en México (COFEPRIS)</a></p>
+      ${others}
+      <p class="hint">Texto oficial de la ficha técnica autorizada por la AEMPS (España), mostrado sin cambios. Compruebe la IPP vigente en México antes de prescribir.</p>
+    </article>`;
+  } catch (e) { box.innerHTML = `<p class="notice alert">No se pudo abrir la ficha (${esc(e.message)}). <a href="https://cima.aemps.es/cima/publico/detalle.html?nregistro=${encodeURIComponent(m.nregistro)}" target="_blank" rel="noopener">Ábrala en CIMA</a>.</p>`; }
+}
+$("vad-form").addEventListener("submit", e => { e.preventDefault(); runVademecum(); });
+$("tab-vademecum").addEventListener("click", e => {
+  const g = e.target.closest("[data-vad-g]"); if (g) { const x = VAD.groups[+g.dataset.vadG]; if (x) openFicha(x.rep, x); return; }
+  const n = e.target.closest("[data-vad-n]"); if (n) { const grp = VAD.groups.find(x => x.items.some(i => i.nregistro === n.dataset.vadN)); const m = grp?.items.find(i => i.nregistro === n.dataset.vadN); if (m) openFicha(m, grp); }
+});
+// Enlaces al Vademécum desde cualquier sección: <a data-vad="metformina">
+document.addEventListener("click", e => {
+  const a = e.target.closest("a[data-vad]"); if (!a) return;
+  e.preventDefault(); selectTab("vademecum"); $("vad-q").value = a.dataset.vad; $("vad-modo").value = "auto"; runVademecum(a.dataset.vad, "auto");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+// Convierte en enlaces la primera mención de cada fármaco dentro de un bloque ya mostrado (análisis, plan, ficha FDA).
+function linkDrugs(root, extra = []) {
+  if (!root) return [];
+  const names = findDrugNames(root.textContent, [...extra, ...DRUG_NAMES]);
+  if (!names.length) return [];
+  const done = new Set(); const re = new RegExp(`(?<!\\p{L})(${names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?!\\p{L})`, "iu");
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest("a,button,summary,code,pre,h1,h2,.vad-chips,.art,.log,.evlist") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    let n = node;
+    for (;;) {
+      const m = n.nodeValue.match(re); if (!m) break;
+      const key = m[1].toLowerCase();
+      if (done.has(key)) { const rest = n.splitText(m.index + m[1].length); n = rest; continue; }
+      done.add(key);
+      const mid = n.splitText(m.index); const after = mid.splitText(m[1].length);
+      const a = document.createElement("a"); a.href = "#vademecum"; a.dataset.vad = m[1]; a.className = "vad-link"; a.title = "Ver en el Vademécum"; a.textContent = m[1];
+      mid.replaceWith(a); n = after;
+    }
+  }
+  return [...done];
+}
+// En un análisis: enlaza cada fármaco al Vademécum y pone una fila de accesos directos antes del análisis completo.
+function vadLinks(root, extra = []) {
+  try {
+    const names = linkDrugs(root, extra.filter(Boolean)); if (!names.length) return;
+    const h = root.querySelector("h2.res-section") || root.firstElementChild;
+    const uniq = [...new Map([...root.querySelectorAll("a.vad-link")].map(a => [a.dataset.vad.toLowerCase(), a.dataset.vad])).values()];
+    h.insertAdjacentHTML("beforebegin", `<p class="vad-chips">Ver en el Vademécum: ${uniq.map(n => `<a href="#vademecum" data-vad="${esc(n)}">${esc(n)}</a>`).join(" ")}</p>`);
+  } catch { /* los enlaces son un extra: nunca rompen el resultado */ }
+}

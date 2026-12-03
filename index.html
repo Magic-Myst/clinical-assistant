@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%232f5bd3'/><path d='M42 20h16v22h22v16H58v22H42V58H20V42h22z' fill='%23fbfcfe'/></svg>">
   <link rel="preload" href="fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/familjen-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/styles.css?v=3.17">
+  <link rel="stylesheet" href="css/styles.css?v=3.18">
 </head>
 <body>
   <header class="bar">
@@ -19,8 +19,9 @@
       <button type="button" role="tab" id="t-caso" data-tab="caso" aria-controls="tab-caso" aria-selected="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6v3H9z"/><path d="M15 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h4"/></svg><span>Analizar caso</span></button>
       <button type="button" role="tab" id="t-evidencia" data-tab="evidencia" aria-controls="tab-evidencia" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5C5.5 4 8.5 4 12 6c3.5-2 6.5-2 9-.5V19c-2.5-1.5-5.5-1.5-9 .5-3.5-2-6.5-2-9-.5z"/><path d="M12 6v13.5"/></svg><span>Biblioteca</span></button>
       <button type="button" role="tab" id="t-novedades" data-tab="novedades" aria-controls="tab-novedades" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2h-1"/><path d="M8 9h5M8 13h5M8 16h3"/></svg><span>Novedades</span></button>
+      <button type="button" role="tab" id="t-vademecum" data-tab="vademecum" aria-controls="tab-vademecum" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="8" rx="4"/><path d="M12 8v8"/></svg><span>Vademécum</span></button>
       <button type="button" role="tab" id="t-calc" data-tab="calc" aria-controls="tab-calc" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8v3H8z"/><path d="M8.5 14h.01M12 14h.01M15.5 14h.01M8.5 17.5h.01M12 17.5h.01M15.5 17.5h.01"/></svg><span>Calculadoras</span></button>
-      <button type="button" role="tab" id="t-ajustes" data-tab="ajustes" aria-controls="tab-ajustes" aria-selected="false" class="tab-quiet"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></button>
+      <button type="button" role="tab" id="t-ajustes" title="Ajustes" data-tab="ajustes" aria-controls="tab-ajustes" aria-selected="false" class="tab-quiet"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></button>
       </nav>
       <p id="status" class="status" role="status">Revisando conexión…</p>
     </div>
@@ -209,6 +210,32 @@
     </section>
 
     <!-- ============ CALCULADORAS ============ -->
+    <section id="tab-vademecum" class="panel" role="tabpanel" aria-labelledby="t-vademecum" hidden>
+      <div class="panel-head">
+        <h1>Vademécum</h1>
+        <p class="lead">Busque por nombre comercial, por sal o por la enfermedad que se quiere tratar. Se muestra la ficha técnica oficial completa, en español: indicaciones, dosis, contraindicaciones, advertencias, interacciones, embarazo y efectos adversos.</p>
+      </div>
+      <form id="vad-form" class="search-form">
+        <label class="visually-hidden" for="vad-q">Medicamento, sal o enfermedad</label>
+        <input id="vad-q" name="q" type="text" placeholder="Por ejemplo: Jardiance, empagliflozina o insuficiencia cardiaca" autocomplete="off">
+        <button class="btn btn-primary" id="vad-btn" type="submit">Buscar</button>
+      </form>
+      <div class="filters">
+        <label>Buscar por
+          <select id="vad-modo" name="modo">
+            <option value="auto" selected>Nombre comercial o sal</option>
+            <option value="nombre">Solo nombre comercial</option>
+            <option value="sal">Solo sal (principio activo)</option>
+            <option value="indicacion">Indicación (enfermedad a tratar)</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint">Fuente: fichas técnicas autorizadas de la Agencia Española de Medicamentos (CIMA), el único registro oficial gratuito en español que ofrece la ficha completa. Las marcas y presentaciones de México pueden ser otras y algunas indicaciones pueden diferir de la IPP de COFEPRIS. Consulte la vigencia en México en el <a href="https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/default.aspx" target="_blank" rel="noopener">Visor de Registros Sanitarios de COFEPRIS</a>.</p>
+      <div id="vad-estado" class="notice" role="status" aria-live="polite" hidden></div>
+      <div id="vad-resultados"></div>
+      <div id="vad-ficha"></div>
+    </section>
+
     <section id="tab-calc" class="panel" role="tabpanel" aria-labelledby="t-calc" hidden>
       <div class="panel-head">
         <h1>Calculadoras</h1>
@@ -295,11 +322,11 @@
   <footer class="foot">
     <div class="container">
       <p><strong>Borrador de apoyo a la decisión clínica.</strong> No es un diagnóstico ni una prescripción y no sustituye el juicio del médico tratante. Verifique dosis y umbrales en la guía o la información para prescribir vigente.</p>
-      <p class="ver">Versión 3.17</p>
+      <p class="ver">Versión 3.18</p>
     </div>
   </footer>
 
   <noscript><p class="container">Esta herramienta necesita JavaScript activado.</p></noscript>
-  <script type="module" src="js/app.js?v=3.17"></script>
+  <script type="module" src="js/app.js?v=3.18"></script>
 </body>
 </html>

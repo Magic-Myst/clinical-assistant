@@ -618,7 +618,7 @@ await t("Worker: un modelo retirado de Cloudflare se salta solo y no se vuelve a
 await t("Worker: la prueba de modelos dice cuáles responden", async () => {
   _resetDead(); const AI = { run: async m => { if (/glm-4\.7/.test(m)) throw new Error("5035: Model is not available"); return { response: "OK" }; } };
   const h = await (await worker.fetch(req("/api/health?probe=1"), { ...env, AI })).json();
-  assert.equal(h.version, "1.23"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
+  assert.equal(h.version, "1.24"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
   _resetDead();
 });
 await t("Continuación: si el modelo reinicia la tabla, no se duplica", () => {
@@ -920,3 +920,40 @@ await t("Cifras para diapositivas: no se corta la frase dentro del paréntesis (
   const k = S.keyFindings("RESULTS: The risk was 24% lower with semaglutide (hazard ratio, 0.76; 95% CI, 0.66 to 0.88; P=0.0003). Mortality did not differ (HR 0.95; 95% CI 0.80-1.12).");
   assert.match(k[0], /P=0\.0003\)\.$/); assert.match(k[1], /^Mortality.*1\.12\)\.$/);
 });
+
+console.log("Versión 3.18 (Vademécum)");
+{
+  const V = await import("../js/vademecum.js");
+  const items = [
+    { nregistro: "1", nombre: "METFORMINA NORMON 850 mg COMPRIMIDOS", generico: true, comerc: true, vtm: { nombre: "metformina" }, docs: [{ tipo: 1, secc: true }] },
+    { nregistro: "2", nombre: "DIANBEN 850 mg COMPRIMIDOS RECUBIERTOS CON PELÍCULA", generico: false, comerc: true, vtm: { nombre: "metformina" }, docs: [{ tipo: 1, secc: true }] },
+    { nregistro: "3", nombre: "JANUMET 50 mg/1000 mg COMPRIMIDOS", generico: false, comerc: true, vtm: { nombre: "metformina + sitagliptina" }, docs: [] },
+  ];
+  await t("Vademécum: agrupa por sal, el representante es la marca de referencia con ficha por secciones", () => {
+    const g = V.groupBySalt(items);
+    assert.equal(g.length, 2); assert.equal(g[0].salt, "metformina"); assert.equal(g[0].rep.nregistro, "2"); assert.deepEqual(g[0].brands, ["Dianben"]);
+    assert.equal(V.brandOf("JANUMET 50 mg/1000 mg COMPRIMIDOS"), "Janumet");
+  });
+  await t("Vademécum: lee la ficha por secciones en JSON o en HTML", () => {
+    const m = V.parseSections(JSON.stringify([{ seccion: "4.3", titulo: "Contraindicaciones", contenido: "<p>Hipersensibilidad</p>" }]));
+    assert.equal(m.get("4.3").html, "<p>Hipersensibilidad</p>");
+    assert.ok(V.parseSections("<html><p>x</p></html>").has("*"));
+  });
+  await t("Vademécum: busca por nombre y por sal, y por indicación con la ficha (sin IA)", async () => {
+    const seen = [];
+    const v = V.createVademecum({ getText: async u => { seen.push(u); return JSON.stringify({ resultados: /practiv1/.test(u) ? [items[0]] : [items[1]] }); }, searchInFicha: async (s, q) => { seen.push(`ficha ${s} ${q}`); return JSON.stringify({ resultados: [items[2]] }); } });
+    const a = await v.search("metformina"); assert.equal(a.groups[0].count, 2); assert.match(seen[0], /nombre=metformina/); assert.match(seen[1], /practiv1=metformina/);
+    const b = await v.search("diabetes mellitus tipo 2", "indicacion"); assert.equal(b.groups[0].salt, "metformina + sitagliptina"); assert.ok(seen.includes("ficha 4.1 diabetes mellitus tipo 2"));
+  });
+  await t("Enlaces al Vademécum: encuentra fármacos del diccionario y por su raíz (DCI)", () => {
+    const n = V.findDrugNames("Iniciar empagliflozina 10 mg y mantener metformina; valorar semaglutida y losartán. Glucosa 342.", ["metformina"]);
+    assert.deepEqual(n.map(x => x.toLowerCase()).sort(), ["empagliflozina", "losartán", "metformina", "semaglutida"]);
+  });
+  await t("Worker: búsqueda en la ficha de CIMA por POST, solo con parámetros válidos", async () => {
+    let sent = null; globalThis.fetch = async (u, o) => { sent = { u, o }; return new Response(JSON.stringify({ resultados: [] }), { status: 200 }); };
+    const r = await worker.fetch(req("/api/cima-buscar?seccion=4.1&texto=" + encodeURIComponent("hipertensión arterial")), env);
+    assert.equal(r.status, 200); assert.match(sent.u, /buscarEnFichaTecnica$/); assert.equal(sent.o.method, "POST"); assert.deepEqual(JSON.parse(sent.o.body), [{ seccion: "4.1", texto: "hipertensión arterial", contiene: 1 }]);
+    assert.equal((await worker.fetch(req("/api/cima-buscar?seccion=x&texto=abc"), env)).status, 400);
+    assert.equal((await worker.fetch(req("/api/proxy?url=" + encodeURIComponent("https://cima.aemps.es/cima/rest/medicamentos?nombre=x")), env)).status, 200);
+  });
+}

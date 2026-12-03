@@ -63,6 +63,11 @@ strong, b { font-weight: 600; color: var(--color-ink); }
 .status.bad { color: var(--color-error); }
 .status.bad::before { mask-image: var(--icon-alert); }
 @media (max-width: 75rem) { .tabs button span { font-size: var(--text-sm); } .tabs button { padding: 0 var(--space-sm); } }
+/* Seis secciones: las pestañas van en su propia fila, debajo del nombre, en todas las pantallas (nunca quedan ocultas). */
+.bar-inner { flex-wrap: wrap; gap: 0 var(--space-md); }
+.bar-inner .wordmark { border-right: 0; padding: var(--space-sm) 0; }
+.bar-inner .status { margin-left: auto; }
+.bar-inner .tabs { order: 3; flex-basis: 100%; border-top: var(--rule-hair) solid var(--color-rule); min-height: 3rem; }
 @media (max-width: 60rem) {
   .bar-inner { flex-wrap: wrap; gap: 0 var(--space-md); }
   .wordmark { border-right: 0; padding: var(--space-sm) 0; }
@@ -431,3 +436,20 @@ table.roles td:first-child { min-width: 9rem; overflow-wrap: anywhere; }
 .alert-inline { background: var(--color-warn-tint); border: var(--rule-hair) solid var(--color-warn-rule); border-radius: var(--radius-input); padding: var(--space-xs) var(--space-md); color: var(--color-ink); }
 .field-inline { margin: var(--space-md) 0; }
 .kf-orig { display: block; margin-top: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); }
+/* Vademécum */
+.vad-list { list-style: none; margin: var(--space-sm) 0 var(--space-lg); padding: 0; display: grid; gap: var(--space-xs); }
+.vad-item { display: block; width: 100%; text-align: left; padding: var(--space-sm) var(--space-md); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-input); background: var(--color-paper); color: var(--color-ink); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.vad-item:hover { border-color: var(--color-accent); background: var(--color-accent-wash); }
+.vad-item:focus-visible, .vad-link:focus-visible, .btn-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.vad-salt { display: block; font: 600 var(--text-md)/1.3 var(--font-display); text-transform: capitalize; }
+.vad-sub { display: block; font-size: var(--text-sm); color: var(--color-muted); }
+.vad-card { border-top: var(--rule-hair) solid var(--color-rule); padding-top: var(--space-md); }
+.vad-sec { border-bottom: var(--rule-hair) solid var(--color-rule); padding: var(--space-xs) 0; }
+.vad-sec summary { font: 600 var(--text-md)/1.4 var(--font-display); cursor: pointer; min-height: 2.5rem; display: flex; align-items: center; }
+.vad-txt { max-width: var(--measure); }
+.vad-txt table { border-collapse: collapse; font-size: var(--text-sm); }
+.vad-txt td, .vad-txt th { border: var(--rule-hair) solid var(--color-rule); padding: var(--space-3xs) var(--space-xs); vertical-align: top; }
+.vad-links { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-lg); margin: var(--space-md) 0; }
+.vad-chips { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); align-items: baseline; }
+.vad-link { text-decoration-style: dotted; }
+.btn-link { background: none; border: 0; padding: 0; color: var(--color-accent); text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }

@@ -205,6 +205,14 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.18 (Worker 1.24): Vademécum
+- Sección nueva, Vademécum. Busca por nombre comercial, por sal o por indicación. Para la indicación usa el texto de la sección 4.1 de la ficha técnica, por código y sin IA. Muestra la ficha técnica oficial completa en español de CIMA (AEMPS), por secciones: indicaciones, dosis, contraindicaciones, advertencias, interacciones, embarazo, efectos adversos y sobredosis. El HTML se limpia antes de mostrarlo. Incluye enlaces a la ficha completa, al PDF, a CIMA y al Visor de Registros Sanitarios de COFEPRIS.
+- Los resultados se agrupan por sal; el representante de cada grupo es la marca de referencia comercializada.
+- Correlación: en Analizar caso y en Seguimiento, cada fármaco mencionado se vuelve un enlace al Vademécum, con una fila de accesos directos antes del análisis. La ficha de la FDA de la Biblioteca enlaza a la ficha en español.
+- El Worker agrega `/api/cima-buscar` (CIMA pide POST para buscar dentro de la ficha) y permite cima.aemps.es en el proxy.
+- Las pestañas van en su propia fila en todas las pantallas, para que ninguna quede oculta.
+- Límite: no hay una fuente oficial gratuita con las marcas y la IPP de México. Las marcas solo mexicanas se buscan por su sal.
+
 ### 3.17: Biblioteca ordenable y cifras en español
 - Biblioteca: los artículos de PubMed se pueden ordenar por tipo de estudio (como antes), por los más recientes, por los más citados o por los más influyentes para su edad (RCR de NIH iCite).
 - Las "cifras para diapositivas" llegan traducidas al español médico en una sola consulta por búsqueda. Una traducción se acepta solo si conserva exactamente las mismas cifras que el original; si no, se queda en inglés. Debajo de cada traducción se muestra el original. Funciona también en Novedades.

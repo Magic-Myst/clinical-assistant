@@ -54,7 +54,7 @@ export function createClient(getSettings, memory = createMemory()) {
 
   // NCBI: si hay Worker, va primero por él (usa la clave de NCBI y evita el límite de 3 consultas/seg).
   async function getText(url, kind) {
-    if (kind === "ncbi" && base()) {
+    if ((kind === "ncbi" || kind === "cima") && base()) { // CIMA no permite llamadas directas desde el navegador
       try { return await viaProxy(url); } catch (e) { if (/acceso/.test(e.message)) throw e; }
     }
     try {
@@ -130,6 +130,14 @@ export function createClient(getSettings, memory = createMemory()) {
     } catch { return { ok: false, reason: "sin-conexion" }; }
   }
 
+  async function cimaSearch(seccion, texto) {
+    if (!base()) throw new Error("Sin Worker configurado");
+    const r = await timed(`${base()}/api/cima-buscar?seccion=${encodeURIComponent(seccion)}&texto=${encodeURIComponent(texto)}`, { headers: headers() }, 30000);
+    if (r.status === 404) throw new Error("El Worker tiene una versión anterior: actualícelo para buscar por indicación.");
+    if (!r.ok) throw new Error(`CIMA ${r.status}`);
+    return r.text();
+  }
+
   async function usage() {
     if (!base()) return { ok: false, reason: "sin-worker" };
     try {
@@ -139,7 +147,7 @@ export function createClient(getSettings, memory = createMemory()) {
     } catch { return { ok: false, reason: "sin-conexion" }; }
   }
 
-  return { stats, memory, getText, chat, complete, health, usage, hasAI: () => !!base() };
+  return { stats, memory, getText, chat, complete, health, usage, cimaSearch, hasAI: () => !!base() };
 }
 
 // Une una respuesta cortada con su continuación. Si la continuación reinicia algo que ya estaba (un encabezado

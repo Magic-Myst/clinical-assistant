@@ -247,7 +247,7 @@ function allProviders(env) {
 const tasksOf = env => Object.keys(allProviders(env)).filter(t => /^[a-z_]{3,20}$/.test(t));
 const MAX_IMAGE_CHARS = 1_800_000; // ~1.3 MB por imagen (la página las reduce antes de enviarlas)
 
-const PROXY_HOSTS = new Set(["eutils.ncbi.nlm.nih.gov", "clinicaltrials.gov", "www.ebi.ac.uk", "api.fda.gov", "clinicaltables.nlm.nih.gov", "api-v3.monarchinitiative.org", "wsearch.nlm.nih.gov", "icite.od.nih.gov", "api.openalex.org"]);
+const PROXY_HOSTS = new Set(["eutils.ncbi.nlm.nih.gov", "clinicaltrials.gov", "www.ebi.ac.uk", "api.fda.gov", "clinicaltables.nlm.nih.gov", "api-v3.monarchinitiative.org", "wsearch.nlm.nih.gov", "icite.od.nih.gov", "api.openalex.org", "cima.aemps.es"]);
 const MAX_INPUT_CHARS = 40000;   // ~10k tokens: protege la cuota gratuita
 const MAX_OUTPUT_TOKENS = 4000;
 
@@ -399,6 +399,18 @@ async function handleChat(req, env, cors, ctx) {
   return json({ error: "Ningún proveedor de IA respondió.", details: errors }, 502, cors);
 }
 
+// Vademécum: búsqueda de texto dentro de una sección de la ficha técnica de CIMA (AEMPS). CIMA pide POST con JSON.
+async function handleCimaSearch(req, cors) {
+  const q = new URL(req.url).searchParams;
+  const seccion = String(q.get("seccion") || "4.1"), texto = String(q.get("texto") || "").slice(0, 80);
+  if (!/^\d(\.\d{1,2})?$/.test(seccion) || texto.trim().length < 3) return json({ error: "Búsqueda no válida" }, 400, cors);
+  const r = await fetch("https://cima.aemps.es/cima/rest/buscarEnFichaTecnica", {
+    method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+    body: JSON.stringify([{ seccion, texto, contiene: 1 }]),
+  });
+  return new Response(r.body, { status: r.status, headers: { "Content-Type": r.headers.get("Content-Type") || "application/json", ...cors } });
+}
+
 async function handleProxy(req, env, cors) {
   const target = new URL(req.url).searchParams.get("url") || "";
   let u; try { u = new URL(target); } catch { return json({ error: "URL inválida" }, 400, cors); }
@@ -422,24 +434,25 @@ export default {
     if (path === "/api/health" && new URL(req.url).searchParams.get("probe") === "1" && env.AI) {
       // Prueba real de cada modelo de Workers AI (consulta mínima): dice cuáles responden y descarta los retirados.
       const models = [...new Set(Object.values(DEFAULT_PROVIDERS).flat().filter(p => p.name === "cloudflare").map(p => p.model))];
-      if (cfQuotaOut()) return json({ ok: true, version: "1.23", cloudflare_cuota: new Date(CF_QUOTA_UNTIL).toISOString(), probe: Object.fromEntries(models.map(m => [m, "cuota diaria agotada"])) }, 200, cors);
+      if (cfQuotaOut()) return json({ ok: true, version: "1.24", cloudflare_cuota: new Date(CF_QUOTA_UNTIL).toISOString(), probe: Object.fromEntries(models.map(m => [m, "cuota diaria agotada"])) }, 200, cors);
       const res = await Promise.all(models.map(async m => {
         try { const out = await env.AI.run(m, { messages: [{ role: "user", content: "Responde solo: OK" }], max_tokens: 16 });
           DEAD.delete(m); return [m, out ? "responde" : "sin respuesta"]; }
         catch (e) { const msg = String(e?.message || e); if (/\b4006\b|daily free allocation/i.test(msg)) CF_QUOTA_UNTIL = nextUtcMidnight(); else if (GONE.test(msg)) DEAD.set(m, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) }); return [m, "error: " + msg.slice(0, 140)]; }
       }));
-      return json({ ok: true, version: "1.23", probe: Object.fromEntries(res) }, 200, cors);
+      return json({ ok: true, version: "1.24", probe: Object.fromEntries(res) }, 200, cors);
     }
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.23", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", nvidia: env.NVIDIA_API_KEY ? NVCAT.status : "sin clave", nvidia_ids: NVCAT.ids, cloudflare_cuota: cfQuotaOut() ? new Date(CF_QUOTA_UNTIL).toISOString() : "", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.24", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", nvidia: env.NVIDIA_API_KEY ? NVCAT.status : "sin clave", nvidia_ids: NVCAT.ids, cloudflare_cuota: cfQuotaOut() ? new Date(CF_QUOTA_UNTIL).toISOString() : "", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors, ctx);
-    if (path === "/api/usage") return json({ ok: true, version: "1.23", ...usageSummary(await usageLoad()) }, 200, cors);
+    if (path === "/api/usage") return json({ ok: true, version: "1.24", ...usageSummary(await usageLoad()) }, 200, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);
+    if (path === "/api/cima-buscar" && req.method === "GET") return handleCimaSearch(req, cors);
     return json({ error: "No encontrado" }, 404, cors);
   },
 };

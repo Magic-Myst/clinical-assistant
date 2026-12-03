@@ -117,6 +117,8 @@ export function looksSpanish(text) {
 }
 
 // Fármacos escritos en el caso, por código (respaldo si la IA no los listó): "metformina 850 mg", "glimepirida 4 mg/día".
+// Nombres en español del diccionario (sin las clases de fármacos), para enlazar al Vademécum.
+export const DRUG_NAMES = Object.keys(DRUGS).filter(k => !/estatinas?$|sulfonilureas|tiazolidinedionas|^vitamina$|omega/.test(k));
 export function drugsFromText(text) {
   const out = new Map();
   const t = String(text || "");
