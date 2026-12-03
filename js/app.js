@@ -1622,7 +1622,7 @@ let VAD = { groups: [] };
 // muestra la ficha mexicana de esa sal. La ficha europea completa y la de la FDA quedan como consulta adicional.
 const mx = createMexico(async (u, v) => { const r = await fetch(v ? `${u}?v=${encodeURIComponent(v)}` : u, v ? {} : { cache: "no-cache" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
 let MXR = [];
-const cap = s => String(s || "").toLowerCase().replace(/(^|[\s/(-])\p{L}/gu, c => c.toUpperCase());
+const cap = s => String(s || "").replace(/\s*\/\s*/g, " / ").toLowerCase().replace(/(^|[\s/(-])\p{L}/gu, c => c.toUpperCase());
 async function runVademecum(q = $("vad-q").value, mode = $("vad-modo").value) {
   const st = $("vad-estado"), btn = $("vad-btn"); $("vad-ficha").innerHTML = ""; $("vad-resultados").innerHTML = "";
   q = String(q).trim(); if (q.length < 3) { show(st, "Escriba al menos 3 letras.", "warn"); return; }
