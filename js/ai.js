@@ -68,7 +68,7 @@ export function createClient(getSettings, memory = createMemory()) {
   }
 
   // Llamada a la IA. Si el plan gratuito está saturado, espera lo que pida el proveedor y reintenta.
-  async function chat({ system, user, json = false, maxTokens = 2500, partial = "", task = "main", images = [], avoid = "", accept = null }, onWait = () => {}) {
+  async function chat({ system, user, json = false, maxTokens = 2500, partial = "", task = "main", images = [], avoid = "", accept = null, deadline = 0 }, onWait = () => {}) {
     if (!base()) throw new Error("La IA no está configurada.");
     const userContent = images.length
       ? [{ type: "text", text: user }, ...images.map(url => ({ type: "image_url", image_url: { url } }))] : user;
@@ -79,11 +79,17 @@ export function createClient(getSettings, memory = createMemory()) {
     const hit = key && memory.get(key);
     if (hit) { stats.cached++; return { ...hit, fromCache: true }; }
     stats.calls++;
+    // deadline: hora límite (ms). Pasada esa hora la consulta se abandona: vale más entregar a tiempo que esperar sin fin.
+    const left = () => deadline ? deadline - Date.now() : Infinity;
+    const late = () => Object.assign(new Error("El modelo no respondió dentro del tiempo límite."), { code: "tiempo" });
     for (let attempt = 0; attempt < 3; attempt++) {
-      const r = await timed(`${base()}/api/chat`, {
+      if (left() < 5000) throw late();
+      let r;
+      try { r = await timed(`${base()}/api/chat`, {
         method: "POST", headers: headers(),
         body: JSON.stringify({ messages, json, max_tokens: maxTokens, task, ...(avoid ? { avoid } : {}) }),
-      }, 240000); // los modelos que razonan pueden tardar
+      }, Math.min(240000, left())); // los modelos que razonan pueden tardar
+      } catch (e) { if (e.name === "AbortError" && deadline) throw late(); throw e; }
       if (r.status === 401) throw Object.assign(new Error("El código de acceso no es válido. Abra de nuevo su enlace personal."), { code: 401 });
       const data = await r.json().catch(() => ({}));
       // Solo se guarda en memoria una respuesta utilizable: JSON que se puede leer y, si el paso lo pide, completa.
@@ -91,6 +97,7 @@ export function createClient(getSettings, memory = createMemory()) {
       if (r.ok && data.content) { if (key && usable(data.content)) memory.set(key, { content: data.content, model: data.model, provider: data.provider, finish_reason: data.finish_reason, task: data.task }); return data; }
       if (r.status === 429 && attempt < 2) {
         const secs = Math.min(65, Math.max(5, Math.ceil(+data.retry_after || 20)));
+        if ((secs + 15) * 1000 > left()) throw late();
         for (let s = secs; s > 0; s--) { onWait(s); await sleep(1000); }
         onWait(0); continue;
       }

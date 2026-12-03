@@ -1,14 +1,14 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.3";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.3";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.3";
-import * as P from "./prompts.js?v=3.3";
-import { deidentify } from "./deid.js?v=3.3";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.3";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.3";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.3";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.3";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.3";
-import { shrinkImage } from "./images.js?v=3.3";
+import { loadSettings, saveSettings } from "./config.js?v=3.4";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.4";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.4";
+import * as P from "./prompts.js?v=3.4";
+import { deidentify } from "./deid.js?v=3.4";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.4";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.4";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.4";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.4";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.4";
+import { shrinkImage } from "./images.js?v=3.4";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -31,7 +31,7 @@ function busy(btn, on, label) {
   if (on) { btn.dataset.label = btn.textContent; btn.textContent = label || "Trabajando…"; }
   else if (btn.dataset.label) btn.textContent = btn.dataset.label;
 }
-const waitText = secs => secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…";
+const waitText = secs => secs ? `Límite gratuito: esperando ${secs} s` : "Esperando respuesta de los modelos…";
 
 function stepper(ol, labels) {
   ol.hidden = false; ol.innerHTML = labels.map(l => `<li><span class="st-name">${esc(l)}</span></li>`).join("");
@@ -177,7 +177,7 @@ function setCouncil(tasks) {
   if (t.length) COUNCIL = t.map((k, i) => [k, `Revisor ${i + 1}`]);
 }
 // Cada frase con PMID se compara con el artículo citado; las citas que no sustentan lo dicho se retiran ANTES del consejo.
-async function citeCheck(content, articles, onWait) {
+async function citeCheck(content, articles, onWait, deadline = 0) {
   const byId = new Map((articles || []).map(a => [String(a.pmid), a]));
   const pairs = [];
   for (const line of content.split("\n")) {
@@ -189,7 +189,7 @@ async function citeCheck(content, articles, onWait) {
   let res = [];
   try {
     const list = pairs.map((p, i) => { const a = byId.get(p.id); return `${i + 1}. FRASE: «${p.line.replace(/\s+/g, " ").trim().slice(0, 400)}»\n   ARTÍCULO PMID ${p.id}: ${a.title}. ${String(a.abstract || a.snippet || "").slice(0, 500)}`; }).join("\n");
-    const r = await client.chat({ task: "verify", system: P.CITE_CHECK, json: true, maxTokens: 1500, user: list }, onWait);
+    const r = await client.chat({ task: "verify", system: P.CITE_CHECK, json: true, maxTokens: 1500, user: list, deadline }, onWait);
     res = parseJSONLoose(r.content).resultados || [];
   } catch { return { text: content, removed: [] }; }
   let text = content; const removed = [];
@@ -207,8 +207,12 @@ async function citeCheck(content, articles, onWait) {
   return { text, removed };
 }
 
+// Topes de tiempo del consejo: la revisión nunca puede dejar al médico sin resultado.
+const REVIEW_BUDGET = { cites: 120000, council: 420000, replica: 150000 };
+
 async function reviewAnalysis(content, ctx, onWait) {
-  const cc = await citeCheck(content, ctx.articles, onWait);
+  const t0 = Date.now();
+  const cc = await citeCheck(content, ctx.articles, onWait, t0 + REVIEW_BUDGET.cites).catch(() => ({ text: content, removed: [] }));
   content = cc.text;
   const issues = codeChecks(content, { ...ctx, caseText: [ctx.caseText, ctx.calcs, ctx.memoText].filter(Boolean).join("\n") });
   const user = `CASO ORIGINAL:\n${ctx.caseText}\n\n${ctx.calcs || "CÁLCULOS VERIFICADOS: ninguno"}\n\n${ctx.memoText || "MEMO DE IMAGEN: no hay"}\n\n${P.evidenceBlock(ctx.articles || [])}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
@@ -216,16 +220,19 @@ async function reviewAnalysis(content, ctx, onWait) {
   // Versión corta para revisores con tope de tamaño (GPT de GitHub Models): resúmenes recortados y caso recortado.
   const short = `CASO ORIGINAL (recortado):\n${ctx.caseText.slice(0, 2500)}\n\n${(ctx.calcs || "").slice(0, 1500)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 400) })))}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}»`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
-  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "" }, onWait);
+  const councilEnd = Date.now() + REVIEW_BUDGET.council;
+  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "", deadline: councilEnd }, onWait);
   // Los revisores arrancan escalonados (no todos en el mismo segundo) para no chocar con los límites por minuto.
   const runs = await Promise.allSettled(COUNCIL.map(([task], i) => new Promise(res => setTimeout(res, i * 2500)).then(() => ask(task))));
   // Paciencia: hasta dos rondas más para los que fallaron (30 s y 60 s), uno por uno. Vale más un consejo completo que uno rápido.
+  // Los reintentos van en paralelo y solo mientras quede tiempo del tope del consejo.
   for (const secs of [30, 60]) {
     const failed = runs.map((r, i) => r.status === "rejected" && r.reason?.code !== 401 ? i : -1).filter(i => i >= 0);
-    if (!failed.length) break;
+    if (!failed.length || councilEnd - Date.now() < (secs + 60) * 1000) break;
     for (let w = secs; w > 0; w--) { onWait(w); await new Promise(res => setTimeout(res, 1000)); }
     onWait(0);
-    for (const i of failed) { try { runs[i] = { status: "fulfilled", value: await ask(COUNCIL[i][0]) }; } catch (e) { runs[i] = { status: "rejected", reason: e }; } }
+    const again = await Promise.allSettled(failed.map((i, k) => new Promise(res => setTimeout(res, k * 2500)).then(() => ask(COUNCIL[i][0]))));
+    failed.forEach((i, k) => { runs[i] = again[k]; });
   }
   const panel = []; const seenModels = new Set();
   runs.forEach((r, i) => {
@@ -262,7 +269,7 @@ async function reviewAnalysis(content, ctx, onWait) {
   if (open.length && voters.length) {
     try {
       const list = open.map((o, i) => `${i + 1}. [${TIPOS[o.tipo] || o.tipo}] «${o.cita}» — ${o.explicacion || ""}${o.reemplazo ? ` (propuesta: «${o.reemplazo}»)` : ""}`).join("\n");
-      const rr = await client.chat({ task: "main", system: P.REPLICA, json: true, maxTokens: 2000,
+      const rr = await client.chat({ task: "main", system: P.REPLICA, json: true, maxTokens: 2000, deadline: Date.now() + REVIEW_BUDGET.replica,
         user: `CASO:\n${ctx.caseText.slice(0, 3000)}\n\n${(ctx.calcs || "").slice(0, 2000)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 500) })))}\n\nANÁLISIS:\n${content.slice(0, 9000)}\n\nOBSERVACIONES:\n${list}` }, onWait);
       for (const r of (parseJSONLoose(rr.content).respuestas || [])) {
         const o = open[(+r.id || 0) - 1]; if (!o || !/acepto|rechazo/.test(r.decision || "")) continue;

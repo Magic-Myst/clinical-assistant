@@ -205,6 +205,10 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.4
+- Topes de tiempo en el consejo de revisión: citas 2 min, revisores 7 min, réplica 2.5 min. Un revisor que no responde a tiempo se omite, se entrega el análisis y el aviso de capacidad lo indica. Antes podía quedarse reintentando más de una hora.
+- Los revisores que fallan se reintentan en paralelo, no uno por uno, y solo si queda tiempo.
+
 ### 3.3
 - La memoria solo guarda respuestas utilizables: JSON legible y, en el paso que estructura el caso, con diferencial y fármacos. Una estructura incompleta ya no se repite desde la memoria.
 - Respaldo por código: si la IA no lista los fármacos del caso, la página los extrae del texto (nombre + dosis) con su genérico en inglés, para que corran fichas FDA e interacciones. Los valores de laboratorio (mg/dL) no cuentan como fármacos.

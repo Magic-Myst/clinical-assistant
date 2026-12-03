@@ -528,6 +528,22 @@ await t("Memoria: no guarda JSON mal formado ni una estructura incompleta", asyn
   assert.equal(n, 3); assert.ok(again.fromCache); assert.equal(again.content, r.content);
 });
 
+console.log("Versión 3.4");
+await t("Tope de tiempo: un modelo que nunca responde se abandona y no cuelga la página", async () => {
+  globalThis.fetch = (url, o) => new Promise((_, rej) => o.signal.addEventListener("abort", () => rej(Object.assign(new Error("abort"), { name: "AbortError" }))));
+  const c = createClient(() => ({ WORKER_URL: "https://w.dev", ACCESS_CODE: "x", NO_CACHE: true }), createMemory(fakeStore()));
+  const t0 = Date.now();
+  await assert.rejects(c.chat({ system: "s", user: "u", deadline: Date.now() + 6000 }), e => e.code === "tiempo");
+  assert.ok(Date.now() - t0 < 8000);
+});
+await t("Tope de tiempo: un 429 que pide esperar más de lo que queda no se espera", async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({ retry_after: 60 }), { status: 429 });
+  const c = createClient(() => ({ WORKER_URL: "https://w.dev", ACCESS_CODE: "x", NO_CACHE: true }), createMemory(fakeStore()));
+  const t0 = Date.now();
+  await assert.rejects(c.chat({ system: "s", user: "u", deadline: Date.now() + 30000 }), e => e.code === "tiempo");
+  assert.ok(Date.now() - t0 < 2000);
+});
+
 console.log("Sintaxis");
 await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
   const { execFileSync } = await import("node:child_process");
