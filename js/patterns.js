@@ -41,7 +41,7 @@ export function caseSignals(text) {
 }
 
 // Exclusiones comunes: tecnología experimental y poblaciones o temas que no corresponden a la práctica del internista.
-const NOT_EXPERIMENTAL = ` NOT ("artificial intelligence"[ti] OR "deep learning"[ti] OR "machine learning"[ti] OR radiomic*[ti] OR exosom*[ti] OR "cell-free"[ti] OR "liquid biopsy"[ti] OR mice[ti] OR murine[ti])`;
+export const NOT_EXPERIMENTAL = ` NOT ("artificial intelligence"[ti] OR "deep learning"[ti] OR "machine learning"[ti] OR radiomic*[ti] OR exosom*[ti] OR "cell-free"[ti] OR "liquid biopsy"[ti] OR mice[ti] OR murine[ti])`;
 const NOT_OFFTOPIC_LIVER = ` NOT (genetic[ti] OR inherited[ti] OR pediatric[ti] OR paediatric[ti] OR children[ti] OR infant*[ti] OR transplant*[ti] OR "liver surgery"[ti] OR hepatectomy[ti] OR "primary sclerosing"[ti] OR "primary biliary"[ti] OR pregnancy[ti])`;
 
 // Búsquedas: { id, motivo, proposito: guia|diagnostico|tratamiento, consulta (PubMed), terminos (pertinencia), prioridad }

@@ -1,15 +1,16 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.7";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.7";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.7";
-import * as P from "./prompts.js?v=3.7";
-import { deidentify } from "./deid.js?v=3.7";
-import { patternSearches, patternKeyTest } from "./patterns.js?v=3.7";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.7";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.7";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.7";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.7";
-import { doseLock, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.7";
-import { shrinkImage } from "./images.js?v=3.7";
+import { loadSettings, saveSettings } from "./config.js?v=3.8";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.8";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.8";
+import * as P from "./prompts.js?v=3.8";
+import { deidentify } from "./deid.js?v=3.8";
+import { NOT_EXPERIMENTAL, patternSearches, patternKeyTest } from "./patterns.js?v=3.8";
+import { safetyFixes } from "./safety.js?v=3.8";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.8";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.8";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.8";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.8";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.8";
+import { shrinkImage } from "./images.js?v=3.8";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -161,7 +162,7 @@ document.addEventListener("click", async e => {
 const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrecto: "Término médico mal usado", contradice_calculo: "Contradice un cálculo verificado",
   urgencia_sin_criterio: "Urgencia sin criterios", recomendacion_debil: "Recomendación sin respaldo suficiente", nivel_inflado: "Nivel de evidencia inflado",
   descartado_sin_dato: "Descartado sin dato del caso", contradice_contexto: "Contradice la situación del paciente",
-  dosis_sin_verificar: "Dosis o umbral sin verificar", cita_desviada: "La cita no dice eso", frase_no_textual: "Frase que no está en el resumen",
+  dosis_sin_verificar: "Dosis o umbral sin verificar", omision_peligrosa: "Omisión peligrosa", contraindicacion: "Contraindicación o riesgo para el paciente", cita_desviada: "La cita no dice eso", frase_no_textual: "Frase que no está en el resumen",
   calibracion: "Confianza mal calibrada" };
 
 // Consejo de revisores (fase P7 del skill, ampliada): tres modelos de familias distintas al redactor
@@ -171,11 +172,12 @@ const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrec
 //  - una sola voz → no se toca: se muestra para que el médico decida.
 // El consejo se arma con las tareas que ofrece el Worker (verify y council_*): agregar un revisor más
 // es solo agregar "council_e" en la variable PROVIDERS de Cloudflare.
-let COUNCIL = [["verify", "Revisor 1"], ["council_b", "Revisor 2"], ["council_c", "Revisor 3"], ["council_d", "Revisor 4"], ["council_e", "Revisor 5"], ["council_f", "Revisor 6"]];
+const roleLabel = (k, i) => `Revisor ${i + 1}${P.ROLES[k] ? ` (${P.ROLES[k][0]})` : ""}`;
+let COUNCIL = ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"].map((k, i) => [k, roleLabel(k, i)]);
 let COMPACT = new Set(["council_c", "council_e", "council_f"]); // revisores de GitHub Models: consulta corta
 function setCouncil(tasks) {
   const t = Object.keys(tasks || {}).filter(k => (k === "verify" || /^council_/.test(k)) && (tasks[k] || []).length).sort();
-  if (t.length) COUNCIL = t.map((k, i) => [k, `Revisor ${i + 1}`]);
+  if (t.length) COUNCIL = t.map((k, i) => [k, roleLabel(k, i)]);
 }
 // Cada frase con PMID se compara con el artículo citado; las citas que no sustentan lo dicho se retiran ANTES del consejo.
 async function citeCheck(content, articles, onWait, deadline = 0) {
@@ -211,6 +213,21 @@ async function citeCheck(content, articles, onWait, deadline = 0) {
 // Topes de tiempo del consejo: la revisión nunca puede dejar al médico sin resultado.
 const REVIEW_BUDGET = { cites: 120000, council: 420000, replica: 150000 };
 
+// Veto clínico: un error grave señalado por una sola voz se corrige sin esperar votos si la página puede verificarlo:
+// la corrección solo agrega (no quita contenido clínico), o borra un "dato" del paciente que de verdad no está en el caso.
+const CRITICAL = /dato_inventado|contradice_calculo|contradice_contexto|contraindicacion|omision_peligrosa|dosis_sin_verificar|descartado_sin_dato/;
+function clinicalVeto(c, fix, ctx) {
+  if (!CRITICAL.test(c.tipo || "") || !fix) return false;
+  const rep = (fix.reemplazo || "").trim();
+  if (rep && !removesClinicalContent(fix.cita, rep).length) return true; // aditiva o solo matiza
+  if (c.tipo === "dato_inventado") {
+    const caseF = String(ctx.caseText + " " + (ctx.calcs || "")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const words = fix.cita.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9.]+/).filter(w => w.length >= 4);
+    return words.length > 0 && words.filter(w => caseF.includes(w)).length / words.length < 0.5; // casi nada de la frase está en el caso
+  }
+  return false;
+}
+
 async function reviewAnalysis(content, ctx, onWait) {
   const t0 = Date.now();
   const cc = await citeCheck(content, ctx.articles, onWait, t0 + REVIEW_BUDGET.cites).catch(() => ({ text: content, removed: [] }));
@@ -222,7 +239,7 @@ async function reviewAnalysis(content, ctx, onWait) {
   const short = `CASO ORIGINAL (recortado):\n${ctx.caseText.slice(0, 2500)}\n\n${(ctx.calcs || "").slice(0, 1500)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 400) })))}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}»`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
   const councilEnd = Date.now() + REVIEW_BUDGET.council;
-  const ask = task => client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "", deadline: councilEnd }, onWait);
+  const ask = task => client.chat({ task, system: P.VERIFY + (P.ROLES[task] ? "\n" + P.ROLES[task][1] : ""), json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "", deadline: councilEnd }, onWait);
   // Los revisores arrancan escalonados (no todos en el mismo segundo) para no chocar con los límites por minuto.
   const runs = await Promise.allSettled(COUNCIL.map(([task], i) => new Promise(res => setTimeout(res, i * 2500)).then(() => ask(task))));
   // Paciencia: hasta dos rondas más para los que fallaron (30 s y 60 s), uno por uno. Vale más un consejo completo que uno rápido.
@@ -235,12 +252,14 @@ async function reviewAnalysis(content, ctx, onWait) {
     const again = await Promise.allSettled(failed.map((i, k) => new Promise(res => setTimeout(res, k * 2500)).then(() => ask(COUNCIL[i][0]))));
     failed.forEach((i, k) => { runs[i] = again[k]; });
   }
-  const panel = []; const seenModels = new Set();
+  const panel = []; const seenModels = new Set(); const refuted = [];
   runs.forEach((r, i) => {
     if (r.status !== "fulfilled") { onAuthError(r.reason); panel.push({ label: COUNCIL[i][1], ok: false, error: r.reason?.message || "sin respuesta" }); return; }
     let probs = [];
     try { probs = (parseJSONLoose(r.value.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1)
       .filter(p => !(ctx.protect || []).some(x => findLoose(x, p.cita) !== -1)).filter(p => isPatientClaim(p, content)).slice(0, 10); } catch { /* respuesta no válida */ }
+    // Objeciones de cita comprobadas por código: si el resumen sí lo dice (o es un dato del caso), se descartan.
+    probs = probs.filter(p => { const why = refutedCiteClaim(p, content, ctx.articles || [], [ctx.caseText, ctx.calcs].join("\n")); if (why) refuted.push({ ...p, by: r.value.model, why }); return !why; });
     const self = ctx.writer && r.value.model === ctx.writer; // un modelo no revisa su propio texto
     const dup = self || seenModels.has(r.value.model); seenModels.add(r.value.model);
     panel.push({ label: COUNCIL[i][1], ok: !dup, dup, self, model: r.value.model, probs: dup ? [] : probs, before: (r.value.fallbacks || []).map(f => String(f).replace(/^(\S+)\s+(\S+):\s*(\d{3})?.*$/, (m, prov, mod, code) => `${mod.split("/").pop()}${code ? " " + code : ""}`)).slice(0, 4) });
@@ -261,12 +280,13 @@ async function reviewAnalysis(content, ctx, onWait) {
   for (const c of clusters) {
     const fix = c.fixes.find(f => f.reemplazo) || c.fixes[0];
     if (fix && (c.votes.size >= 2 || c.code || solo)) toApply.push({ ...fix, tipo: c.tipo, explicacion: c.explicacion, votos: c.votes.size, code: c.code });
+    else if (fix && clinicalVeto(c, fix, ctx)) toApply.push({ ...fix, tipo: c.tipo, explicacion: c.explicacion, votos: 1, veto: true });
     else if (c.code) pending.push({ cita: c.cita, tipo: c.tipo, explicacion: c.explicacion, votos: 0, code: true });
     else single.push({ cita: c.cita, tipo: c.tipo, explicacion: c.explicacion, votos: 1, by: c.fixes[0]?.by, reemplazo: c.fixes[0]?.reemplazo });
   }
   // Réplica de la junta (P7): responde cada observación de una sola voz o pendiente; lo que acepta se corrige.
   const replica = [];
-  const open = [...single, ...pending].slice(0, 12);
+  const open = [...single, ...pending].slice(0, 16);
   if (open.length && voters.length) {
     try {
       const list = open.map((o, i) => `${i + 1}. [${TIPOS[o.tipo] || o.tipo}] «${o.cita}» — ${o.explicacion || ""}${o.reemplazo ? ` (propuesta: «${o.reemplazo}»)` : ""}`).join("\n");
@@ -282,15 +302,23 @@ async function reviewAnalysis(content, ctx, onWait) {
   // Borrar solo se permite para datos inventados o contradicciones con un cálculo. Una recomendación débil, una dosis
   // o una cita dudosa sin texto nuevo no se borra: se marca para verificar (o se deja si ya está marcada).
   const MAY_DELETE = /dato_inventado|contradice_calculo|descartado_sin_dato/;
+  const kept = []; // correcciones rechazadas porque habrían quitado contenido clínico
   const safe = f => {
+    if (/cita_desviada|frase_no_textual/.test(f.tipo || "")) {
+      const lost = removesClinicalContent(f.cita, f.reemplazo || "");
+      if (lost.length) { kept.push({ ...f, lost }); return null; }
+    }
     if ((f.reemplazo || "").trim() || MAY_DELETE.test(f.tipo || "")) return f;
     if (/verificar en gu[ií]a/i.test(f.cita)) return null;
     return { ...f, reemplazo: f.cita.trim().replace(/[.;,]$/, "") + " (verificar en guía/IPP)" };
   };
-  for (const r of accepted) { const f = safe(r); if (!f) r.decision = "acepto_sin_cambio"; else r.reemplazo = f.reemplazo; }
+  for (const r of accepted) { const n = kept.length; const f = safe(r); if (!f) r.decision = kept.length > n ? "acepto_bloqueado" : "acepto_sin_cambio"; else r.reemplazo = f.reemplazo; }
   const fx = applyFixes(content, [...toApply.map(safe).filter(Boolean), ...accepted.filter(r => r.decision === "acepto").map(r => ({ ...r, porReplica: true }))]);
   const answered = new Set(replica.map(r => r.cita));
-  return { text: fx.text, citesRemoved: cc.removed, applied: fx.applied.filter(a => !a.porReplica), replica, pending: [...pending.filter(p => !answered.has(p.cita)), ...fx.notFound],
+  const finalText = fx.text, calib = null; // la calibración la impone la página (safety.js), sin llamada extra
+  const keptPending = kept.filter(k => !k.porReplica && !replica.some(r => r.cita === k.cita)).map(k => ({ cita: k.cita, tipo: k.tipo, explicacion: `${k.explicacion || ""} La corrección propuesta habría quitado contenido clínico (${k.lost.join(", ")}); se dejó el texto: verifique la cita.`.trim() }));
+  if (calib) for (const arr of [pending, single]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].tipo === "calibracion") arr.splice(i, 1);
+  return { text: finalText, calib, citesRemoved: cc.removed, refuted, applied: fx.applied.filter(a => !a.porReplica), replica, pending: [...pending.filter(p => !answered.has(p.cita)), ...fx.notFound, ...keptPending],
     single: single.filter(x => !answered.has(x.cita)), panel, verifier: voters[0] || null,
     verifierError: voters.length ? "" : (panel[0]?.error || "sin respuesta") };
 }
@@ -302,10 +330,15 @@ function reviewHTML(rv) {
   let h = `<section class="review" aria-labelledby="rev-h"><h2 id="rev-h">Acta del consejo de revisión</h2>`;
   h += `<ul class="panel-list">${(rv.panel || []).map(p => `<li>${esc(p.label)}: ${p.ok ? esc(p.model) + `, ${plural(p.probs.length, "observación", "observaciones")}` + ((p.before || []).length ? ` (antes no respondieron: ${esc(p.before.join(", "))})` : "") : p.self ? `es el mismo modelo que redactó (${esc(p.model)}); no revisa su propio texto` : p.dup ? `mismo modelo que otro revisor (${esc(p.model)}); no vota dos veces${(p.before || []).length ? `. Antes no respondieron: ${esc(p.before.join(", "))}` : ""}` : "no disponible (" + esc(p.error) + ")"}</li>`).join("")}<li>Página: citas, cifras, cálculos, niveles y frases comprobados por código</li></ul>`;
   if (voters.length <= 1) h += `<p class="hint">Solo ${voters.length ? "un revisor respondió" : "la página revisó"}; sin consejo completo, las correcciones no tienen confirmación cruzada.</p>`;
-  if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length && !(rv.replica || []).length && !(rv.citesRemoved || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
-  const why = a => a.code ? "detectado por la página" + (a.votos ? ` y ${plural(a.votos, "revisor", "revisores")}` : "") : `${a.votos} de ${voters.length} revisores coinciden`;
+  if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length && !(rv.replica || []).length && !(rv.citesRemoved || []).length && !(rv.refuted || []).length && !rv.calib && !(rv.safety || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
+  const why = a => a.veto ? "error grave señalado por un revisor y verificado por la página (veto clínico)" : a.code ? "detectado por la página" + (a.votos ? ` y ${plural(a.votos, "revisor", "revisores")}` : "") : `${a.votos} de ${voters.length} revisores coinciden`;
+  const SAFE = { desconocido_no_ausente: "Dato no reportado tratado como desconocido", descarte_sin_dato: "Descarte sin los datos necesarios", oncologia_prematura: "Tratamiento oncológico antes de confirmar",
+    persistencia: "Ruta si persiste la sospecha tras una prueba negativa", sin_porcentaje: "Porcentaje sin método validado retirado", tres_ejes: "Confianza separada en tres ejes" };
+  if ((rv.safety || []).length) h += `<h3>Correcciones de seguridad hechas por la página</h3><p class="hint">Reglas fijas que se aplican siempre, sin depender de votos.</p><ul>${rv.safety.map(x => `<li>${esc(SAFE[x.tipo] || x.tipo)}: «${esc(x.antes)}» → «${esc(x.despues)}»</li>`).join("")}</ul>`;
+  if (rv.calib) h += `<h3>Calibración corregida</h3><p class="hint">El diferencial sumaba más de 100 % o ponía «Alta» sin prueba confirmatoria. ${esc(rv.calib.model)} dio la probabilidad de cada entidad; la página comprobó que las que compiten no pasen de 100 % ni de 84 % mientras la prueba esté pendiente, y reescribió solo la confianza.</p><ul>${rv.calib.probs.filter(p => p && p.entidad).map(p => `<li>${esc(p.entidad)}: ~${esc(String(p.pct))} %${p.coexiste ? " (puede coexistir)" : ""}${p.razon ? ". " + esc(p.razon) : ""}</li>`).join("")}</ul>`;
+  if ((rv.refuted || []).length) h += `<h3>Objeciones descartadas por la página</h3><p class="hint">Un revisor dijo que el artículo no sustentaba algo; la página comprobó el resumen y el caso, y la objeción era falsa.</p><ul>${rv.refuted.map(r => `<li>«${esc(String(r.cita).slice(0, 120))}», señalado por ${esc(r.by)}: ${esc(r.why)}</li>`).join("")}</ul>`;
   if ((rv.citesRemoved || []).length) h += `<h3>Citas retiradas</h3><p class="hint">Se comparó cada frase con el artículo que cita; estos artículos no sustentaban lo que se les atribuía y se quitaron del texto.</p><ul>${rv.citesRemoved.map(c => `<li>PMID ${esc(c.id)}, «${esc(c.title)}»: ${esc(c.motivo)}</li>`).join("")}</ul>`;
-  if ((rv.replica || []).length) h += `<h3>Réplica de la junta</h3><p class="hint">Observaciones de una sola voz que la junta (${esc(rv.replica[0].model)}) respondió. Lo aceptado ya está corregido en el análisis; lo rechazado queda con ambos argumentos para que usted decida.</p>` + rv.replica.map(r => `<div class="item"><p class="tipo">${esc(TIPOS[r.tipo] || r.tipo)}, señalado por ${esc(r.by || "la página")}: ${r.decision === "acepto" ? "<strong>aceptado</strong>" : r.decision === "acepto_sin_cambio" ? "<strong>aceptado; ya estaba marcado para verificar</strong>" : "<strong>rechazado</strong>"}</p><p>«${esc(r.cita)}»</p><p class="hint">Revisor: ${esc(r.explicacion || "")}</p><p class="hint">Junta: ${esc(r.motivo)}</p>${r.decision === "acepto" ? `<p>${r.reemplazo ? "Ahora dice: «" + esc(r.reemplazo) + "»" : "Se eliminó."}</p>` : ""}</div>`).join("");
+  if ((rv.replica || []).length) h += `<h3>Réplica de la junta</h3><p class="hint">Observaciones de una sola voz que la junta (${esc(rv.replica[0].model)}) respondió. Lo aceptado ya está corregido en el análisis; lo rechazado queda con ambos argumentos para que usted decida.</p>` + rv.replica.map(r => `<div class="item"><p class="tipo">${esc(TIPOS[r.tipo] || r.tipo)}, señalado por ${esc(r.by || "la página")}: ${r.decision === "acepto" ? "<strong>aceptado</strong>" : r.decision === "acepto_sin_cambio" ? "<strong>aceptado; ya estaba marcado para verificar</strong>" : r.decision === "acepto_bloqueado" ? "<strong>no aplicado: habría borrado contenido clínico; queda para que usted verifique la cita</strong>" : "<strong>rechazado</strong>"}</p><p>«${esc(r.cita)}»</p><p class="hint">Revisor: ${esc(r.explicacion || "")}</p><p class="hint">Junta: ${esc(r.motivo)}</p>${r.decision === "acepto" ? `<p>${r.reemplazo ? "Ahora dice: «" + esc(r.reemplazo) + "»" : "Se eliminó."}</p>` : ""}</div>`).join("");
   if (rv.applied.length) h += `<h3>Corregido por consenso</h3>` + rv.applied.map(a => `<div class="item"><p class="tipo">${esc(TIPOS[a.tipo] || a.tipo)}, ${why(a)}</p><p>Decía: «${esc(a.cita)}»</p><p>${a.reemplazo ? "Ahora dice: «" + esc(a.reemplazo) + "»" : "Se eliminó."}</p>${a.explicacion ? `<p class="hint">${esc(a.explicacion)}</p>` : ""}</div>`).join("");
   if ((rv.single || []).length) h += `<h3>Una sola voz: decida usted</h3><p class="hint">Solo un revisor lo señaló; no se cambió el texto.</p>` + rv.single.map(p => `<div class="item"><p class="tipo">${esc(TIPOS[p.tipo] || p.tipo)}, señalado por ${esc(p.by || "un revisor")}</p><p>«${esc(p.cita)}»</p>${p.explicacion ? `<p class="hint">${esc(p.explicacion)}</p>` : ""}${p.reemplazo ? `<p class="hint">Propuesta: «${esc(p.reemplazo)}»</p>` : ""}</div>`).join("");
   if (rv.pending.length) h += `<h3>Sin corregir: verifíquelo</h3>` + rv.pending.map(p => `<div class="item"><p class="tipo">${esc(TIPOS[p.tipo] || p.tipo)}</p><p>«${esc(p.cita)}»</p>${p.explicacion ? `<p class="hint">${esc(p.explicacion)}</p>` : ""}</div>`).join("");
@@ -323,7 +356,9 @@ function analysisHTML(content, articles, trials) {
 const WEAK_WRITER = /@cf\/meta\/llama-3|openrouter\/free|lite|gpt-oss-20b|-mini|:free$/i;
 function capacity({ writer, fallbacks = [], rv = null, iv = null, extra = [] }) {
   const facts = []; let score = 0;
-  if (writer && fallbacks.length) { facts.push(`El análisis lo redactó un modelo de respaldo (${writer}) porque no respondieron ${plural(fallbacks.length, "modelo previo", "modelos previos")}.`); score += WEAK_WRITER.test(writer) ? 2 : 1; }
+  // Un redactor fuerte de respaldo (GPT-OSS 120B en otro proveedor, Gemini Flash) no reduce la capacidad; uno débil sí.
+  const STRONG_WRITER = /gpt-oss-120b|gemini-[\w.]*flash(?!-lite)|gemini-[\d.]+-pro/i;
+  if (writer && fallbacks.length && !STRONG_WRITER.test(writer)) { facts.push(`El análisis lo redactó un modelo de respaldo (${writer}) porque no respondieron ${plural(fallbacks.length, "modelo previo", "modelos previos")}.`); score += WEAK_WRITER.test(writer) ? 2 : 1; }
   if (rv) {
     const total = (rv.panel || []).length, ok = (rv.panel || []).filter(x => x.ok).length;
     if (total && ok < total) { facts.push(`Respondieron ${ok} de ${total} revisores del consejo.`); score += ok <= 2 ? 2 : 1; }
@@ -337,6 +372,32 @@ function capacityHTML(cap) {
   const title = cap.level === "low" ? "Análisis con capacidad baja" : "Análisis con capacidad reducida";
   return `<section class="capacity ${cap.level}" role="note" aria-labelledby="cap-h"><h2 id="cap-h">${title}</h2><ul>${cap.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
     <p>Tome este análisis con más cautela: lo revisaron menos modelos de lo previsto, así que es más probable que se haya pasado un error. Si puede esperar, repítalo más tarde: la página reutiliza lo que salió bien y solo vuelve a pedir lo que falló.</p></section>`;
+}
+// Resumen para decidir: una pantalla con lo que el médico necesita primero. Lo arma la página con datos ya verificados.
+function summaryHTML({ text, calcs, crit, pat, st, cap, rv }) {
+  const sec = n => (text.match(new RegExp(`^#{1,3}\\s*${n}\\b[^\\n]*\\n([\\s\\S]*?)(?=^#{1,3}\\s*\\d|$(?![\\s\\S]))`, "m")) || [, ""])[1].replace(/⟦\/?FIX⟧|⟦DEL⟧/g, "");
+  const clean = t => String(t).replace(/\*\*/g, "").replace(/\[PMID:\s*\d+\]|PMID\s*\d+/g, "").replace(/\s{2,}/g, " ").trim();
+  const alerts = [
+    ...(st.urgencia && st.mensaje_urgencia ? [st.mensaje_urgencia] : []),
+    ...String(calcs || "").split("\n").filter(l => /ALERTA de patrón/.test(l)).map(l => l.replace(/^-\s*/, "").replace(/^ALERTA de patrón:\s*/, "")),
+    ...crit.filter(c => c.clave === "cad").map(() => "Cetoacidosis no descartada: faltan pH, bicarbonato y cetonas en sangre."),
+  ];
+  const decision = clean((text.match(/DECISI[ÓO]N:\s*([^\n]+)/i) || [, ""])[1]).replace(/\s*→\s*$/, "");
+  const ddx = sec(3).split("\n").filter(l => (l.match(/\|/g) || []).length >= 3 && !/^\s*\|?\s*:?-{2,}/.test(l) && !/^\s*\|?\s*entidad\b/i.test(l))
+    .map(l => { const c = l.split("|").map(x => clean(x)).filter(Boolean); const p = c.find(x => /m[aá]s probable|posible|menos probable|igual de probable/i.test(x)) || ""; return { ent: c[0], p, test: c[3] || "" }; })
+    .filter(x => x.ent).slice(0, 5);
+  const axes = clean((sec(9).split("\n").find(l => /Necesidad de investigar|Confianza/i.test(l)) || ""));
+  const voters = (rv.panel || []).filter(x => x.ok).length, total = (rv.panel || []).length;
+  const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
+  return `<section class="resumen" aria-labelledby="res-h"><h2 id="res-h">Resumen para decidir</h2>
+    ${alerts.length ? `<div class="res-alert" role="note"><h3>Alertas</h3><ul>${li(alerts)}</ul></div>` : ""}
+    ${pat.length ? `<div class="res-block"><h3>Problemas activos que detectó la página</h3><ul>${li([...new Set(pat.map(p => p.motivo))])}</ul></div>` : ""}
+    ${decision ? `<div class="res-block res-next"><h3>Próxima decisión</h3><p>${esc(decision)}</p></div>` : ""}
+    ${ddx.length ? `<div class="res-block"><h3>Diagnóstico diferencial</h3><ol class="res-ddx">${ddx.map(d => `<li><strong>${esc(d.ent)}</strong>${d.p ? `: ${esc(d.p)}` : ""}${d.test ? `<span class="res-test">Prueba que lo separa: ${esc(d.test)}</span>` : ""}</li>`).join("")}</ol></div>` : ""}
+    ${crit.length ? `<div class="res-block"><h3>Datos críticos que faltan</h3><ul>${crit.map(c => `<li><strong>${esc(c.dato)}</strong>. ${esc(c.por_que)}</li>`).join("")}</ul></div>` : ""}
+    ${axes ? `<div class="res-block"><h3>Confianza del análisis</h3><ul class="res-axes">${axes.split("|").map(x => x.trim()).filter(x => /:/.test(x) && !/^Base/i.test(x)).map(x => { const [k, ...v] = x.split(":"); return `<li><span>${esc(k.trim())}</span><strong>${esc(v.join(":").trim())}</strong></li>`; }).join("")}</ul></div>` : ""}
+    <p class="res-quality">Revisión: ${total ? `${voters} de ${total} revisores` : "sin consejo"}${rv.pending.length ? `; ${plural(rv.pending.length, "punto", "puntos")} por verificar en la auditoría` : ""}${cap.level !== "full" ? "; capacidad reducida, ver aviso" : ""}.</p>
+  </section>`;
 }
 const draftBanner = () => `<p class="draft-banner">Borrador de apoyo a la decisión para revisión del médico tratante, ${today()}.</p>`;
 
@@ -446,18 +507,20 @@ const focusMap = { guia: "guia", tratamiento: "caso_tx", diagnostico: "caso_dx" 
 const QSTOP = new Set("management treatment therapy evaluation diagnosis approach guideline guidelines patients patient clinical adults older review study studies outcomes outcome versus with without associated".split(" "));
 const keyTerms = q => { const w = [...new Set(String(q).toLowerCase().replace(/\[[a-z]+\]|\b(and|or|not)\b|["()*]/g, " ").split(/[^a-z0-9-]+/).filter(x => x.length >= 4 && !QSTOP.has(x)))].slice(0, 5);
   if (w.length < 2) return w; const pairs = []; for (let i = 0; i < w.length; i++) for (let j = i + 1; j < w.length; j++) pairs.push(w[i] + " " + w[j]); return pairs; };
-const toQueries = searches => searches.flatMap(b => buildQueries(b.consulta, { years: settings.YEARS_EVIDENCE, guideYears: 8, focus: focusMap[b.proposito] || "guia", retmax: 3,
+const toQueries = searches => searches.flatMap(b => buildQueries(/artificial intelligence/.test(b.consulta) ? b.consulta : `(${b.consulta})${NOT_EXPERIMENTAL}`, { years: settings.YEARS_EVIDENCE, guideYears: 8, focus: focusMap[b.proposito] || "guia", retmax: 3,
   terms: Array.isArray(b.terminos) && b.terminos.length ? b.terminos.slice(0, 5) : keyTerms(b.consulta) }).map(q => ({ ...q, label: `${q.label}: ${b.motivo || b.consulta}` })));
 // Artículos para la IA: por turnos entre búsquedas (en su orden de prioridad), lo mejor de cada una primero.
 function pickForAI(articles, n) {
   const groups = new Map(); for (const a of articles) { const k = (a.found || "").replace(/^[^:]*:\s*/, ""); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
-  const lists = [...groups.values()].map(g => g.sort((x, y) => x.rank - y.rank || (+y.year || 0) - (+x.year || 0)));
+  // Orden de los grupos: el de la búsqueda más prioritaria primero (los patrones clínicos van antes que las búsquedas de la IA).
+  const lists = [...groups.values()].map(g => g.sort((x, y) => x.rank - y.rank || (+y.year || 0) - (+x.year || 0)))
+    .sort((a, b) => Math.min(...a.map(x => x.qi ?? 99)) - Math.min(...b.map(x => x.qi ?? 99)));
   const out = []; for (let i = 0; out.length < n && lists.some(l => l.length > i); i++) for (const l of lists) { if (l[i] && out.length < n && !out.includes(l[i])) out.push(l[i]); }
   return out;
 }
 const mergeEvidence = (a, b) => {
   const seen = new Set(a.articles.map(x => x.pmid));
-  const add = b.articles.filter(x => !seen.has(x.pmid));
+  const add = b.articles.filter(x => !seen.has(x.pmid)).map(x => ({ ...x, qi: (x.qi ?? 0) + 50 })); // búsquedas posteriores van después de las primeras
   return { articles: [...a.articles, ...add].sort((x, y) => x.rank - y.rank || (+y.year || 0) - (+x.year || 0)),
     retracted: [...a.retracted, ...b.retracted], offTopic: [...a.offTopic, ...b.offTopic], log: [...a.log, ...b.log], added: add.length };
 };
@@ -695,7 +758,7 @@ $("caso-btn").onclick = async () => {
 
     s.start(8);
     ev = populationFilter(ev, raw);
-    const deepArts = dr && dr.ok ? dr.table.flatMap(k => k.evidencia).filter((x, i, arr) => arr.findIndex(y => y.pmid === x.pmid) === i).slice(0, 3) : [];
+    const deepArts = dr && dr.ok ? dr.table.flatMap(k => k.evidencia).filter((x, i, arr) => arr.findIndex(y => y.pmid === x.pmid) === i).sort((x, y) => x.rank - y.rank).slice(0, 2) : [];
     const forAI = [...pickForAI(ev.articles.filter(x => !deepArts.some(d => d.pmid === x.pmid)), Math.min(10, Math.max(8, settings.MAX_EVIDENCE_FOR_AI)) - deepArts.length), ...deepArts];
     // Prueba clave: la de la IA; si no la definió, la del patrón detectado por la página.
     if (!st.prueba_clave?.prueba) { const pk = patternKeyTest(raw); if (pk) st.prueba_clave = { ...pk, pretest_pct: 0, base_pretest: "", fromPattern: true }; }
@@ -720,6 +783,12 @@ $("caso-btn").onclick = async () => {
     const ctx = { caseText: di.text, calcs: [calcsAll, lab.text].filter(Boolean).join("\n\n"), memoText: memo, articles: forAI, writer: r2.model };
     const rv = await reviewAnalysis(r2.content, ctx, wait(11));
     const dl = doseLock(rv.text, di.text); rv.text = dl.text; rv.locked = dl.locked;
+    // Correcciones de seguridad por código (no dependen de votos): desconocido ≠ ausente, cetoacidosis sin datos,
+    // oncología prematura, persistencia tras prueba negativa, diferencial sin porcentajes, confianza en tres ejes.
+    const crit = criticalMissing(di.text);
+    const alertOn = /ALERTA de patrón/.test(calcs || "") || patternSearches(raw).some(p => p.prioridad === 1) || !!st.urgencia;
+    const sf = safetyFixes(rv.text, { caseText: di.text, alert: alertOn, missing: crit.length }); rv.text = sf.text; rv.safety = sf.log;
+    for (const k of ["pending", "single"]) rv[k] = (rv[k] || []).filter(x => x.tipo !== "calibracion"); // los porcentajes ya no existen
     s.done(11, councilLine(rv));
 
     s.start(12);
@@ -751,6 +820,7 @@ $("caso-btn").onclick = async () => {
       <dt>Evidencia usada</dt><dd>${plural(forAI.length, "artículo", "artículos")}: ${plural(count("guia"), "guía", "guías")}, ${plural(count("ma"), "metaanálisis o revisión sistemática", "metaanálisis o revisiones sistemáticas")}, ${plural(count("eca"), "ensayo aleatorizado", "ensayos aleatorizados")}${sr.preguntas.length ? "; incluye segunda ronda" : ""}</dd>
       <dt>Ensayos reclutando</dt><dd>${trials.length}${trials.some(t => t.local) ? `, ${trials.filter(t => t.local).length} con sede en ${esc(countryName())}` : ""}</dd>
       <dt>Imágenes</dt><dd>${memos.length ? memos.map(m => (m.both ? "doble lectura" : "una lectura") + " de " + esc(m.modalidad || m.name)).join("; ") : "ninguna"}</dd>
+      <dt>Datos críticos que faltan</dt><dd>${crit.length ? crit.map(x => esc(x.dato)).join("; ") : "ninguno detectado por la página"}</dd>
       <dt>Datos pendientes que cambian la conducta</dt><dd>${pendShow.length ? pendShow.map(esc).join("; ") : "ninguno"}</dd>
       <dt>Hallazgos sin explicar</dt><dd>${residuoShow.length ? residuoShow.map(esc).join("; ") : "ninguno"}</dd>
       <dt>Investigación profunda</dt><dd>${dr ? (dr.ok ? `activada (${esc(triggers.join(", "))}): ${plural(dr.table.length, "candidato", "candidatos")}, abajo` : "activada, sin completar: " + esc(dr.why)) : "no hizo falta: ningún criterio de disparo"}</dd>
@@ -786,10 +856,14 @@ $("caso-btn").onclick = async () => {
     fbContext.caso = { modo: "caso", modelos: [r2.model, iv.model, ...(rv.panel || []).filter(x => x.ok).map(x => x.model)].filter(Boolean), caso: di.text.slice(0, 300), correcciones: rv.applied.length, pendientes: rv.pending.length };
     claudeCtx.caso = { caseText: di.text, calcs: calcsAll, memoText: memo, labelsText: lab.text, articles: forAI, analysis: cleanAnalysis, pending: rv.pending };
     out.hidden = false;
-    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${capacityHTML(cap)}${ficha}${memoHTML(memos)}${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
-      <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</strong></summary>
+    const resumen = summaryHTML({ text: rv.text, calcs, crit, pat, st, cap, rv });
+    // Orden: primero lo que decide (resumen, análisis, cálculos), luego el razonamiento y las fuentes, al final la auditoría.
+    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${resumen}${capacityHTML(cap)}${memoHTML(memos)}<h2 class="res-section">Análisis completo</h2>${an.html}${ktHTML}${calcHTML}${preguntas}
+      <details class="fold"><summary>Razonamiento de la junta, fármacos y calidad de la evidencia</summary>${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${labelsHTML(lab)}${ixModel}${gradeHTML(forAI)}</details>
+      <details class="fold"><summary>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</summary>
       ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Apartados por no mencionar los términos clave o por ser de otra población (embarazo, pediatría, animales): ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
-      ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
+      ${logHTML(ev.log, "generada por IA a partir del caso")}</details>
+      <details class="fold"><summary>Auditoría: cómo se generó y se verificó${rv.pending.length ? ` (${plural(rv.pending.length, "punto", "puntos")} por verificar)` : ""}</summary>${ficha}${reviewHTML(rv)}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
     $("caso-seguimiento").hidden = false; $("seg-resultado").hidden = true; $("seg-texto").value = "";
     out.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
@@ -935,6 +1009,8 @@ $("seg-btn").onclick = async () => {
     btn.textContent = "Revisando…";
     const ctx = { ...lastCase.ctx, caseText: lastCase.ctx.caseText + "\n\nDATO NUEVO:\n" + di.text, calcs: [lastCase.ctx.calcs, extraCalcs].filter(Boolean).join("\n") };
     const rv = await reviewAnalysis(r.content, ctx, secs => { btn.textContent = waitText(secs); });
+    { const dl = doseLock(rv.text, ctx.caseText); rv.text = dl.text; rv.locked = dl.locked;
+      const sf = safetyFixes(rv.text, { caseText: ctx.caseText, alert: false, missing: criticalMissing(ctx.caseText).length }); rv.text = sf.text; rv.safety = sf.log.filter(x => x.tipo !== "tres_ejes"); }
     const an = analysisHTML(rv.text, lastCase.forAI, lastCase.trials);
     out.hidden = false;
     out.innerHTML = `<div id="seg-imprimible">${draftBanner()}${capacityHTML(capacity({ writer: r.model, fallbacks: r.fallbacks || [], rv }))}${an.html}${reviewHTML(rv)}<p class="meta">Generado con ${esc(r.model)}.</p></div>${actionsHTML("seg-imprimible")}`;

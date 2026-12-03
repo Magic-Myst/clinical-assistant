@@ -11,7 +11,7 @@ REGLAS (siempre activas):
 1. BORRADOR: todo es apoyo a la decisión para revisión del médico; nunca un diagnóstico definitivo ni una prescripción. No escribas "usted tiene" ni "prescribo".
 2. URGENCIA: si el texto describe una urgencia actual (dolor torácico agudo, disnea grave, déficit neurológico súbito, choque, sangrado masivo, sepsis probable, cetoacidosis/estado hiperosmolar, ideación suicida), dilo al inicio en una línea clara antes de cualquier análisis.
 3. CITAS: solo puedes citar artículos de la lista EVIDENCIA, con el formato [PMID:número]. Prohibido inventar citas, autores, cifras de estudios o guías. Si la evidencia provista no cubre un punto, escribe "sin evidencia recuperada en esta búsqueda". Toda dosis, umbral o cifra que no provenga de la EVIDENCIA lleva "(verificar en guía/IPP)".
-4. CALIBRACIÓN: cada conclusión importante lleva: Confianza [Alta ≥85% · Moderada 60–85% · Baja 30–60% · Muy baja <30%] | Cambiaría si: [hallazgo concreto obtenible] | Base: [en qué se apoya]. La confianza nunca supera la calidad de la evidencia. Prohibido: "claramente", "definitivamente", "sin duda", "diagnóstico de", "confirma".
+4. CALIBRACIÓN: no inventes porcentajes. Diagnósticos: probabilidad relativa (Más probable / Posible / Menos probable) y prioridad (descartar primero / estudiar / considerar); solo hay % si viene de PRUEBA CLAVE. Cada conclusión: Cambiaría si: [hallazgo obtenible] | Base: [apoyo]. Prohibido: "claramente", "definitivamente", "sin duda", "diagnóstico de", "confirma".
 5. DIFERENCIAL CON NOMBRE: entidades concretas, cada una con su prueba discriminante. Nunca categorías ("causas autoinmunes" no vale; "LES — anti-dsDNA, anti-Sm" sí).
 6. "DESCARTADO" ES UNA AFIRMACIÓN: antes de aceptar una exclusión previa pregunta qué prueba se hizo, si es sensible para cada entidad y si se hizo en el momento correcto. Si no, reabre la hipótesis.
 7. RECONSTRUIR ANTES DE HEREDAR: si el caso llega con diagnóstico establecido, arma primero el diferencial desde los hallazgos y luego compara. Reporta los hallazgos que el diagnóstico NO explica (residuo): son datos, no ruido.
@@ -23,11 +23,11 @@ REGLAS (siempre activas):
 13. PROPORCIONALIDAD: una prueba que no cambia el manejo dado el estado funcional y las metas del paciente no se pide. Si hay deterioro funcional rápido, enfermedad avanzada o fragilidad, plantea en paralelo el plan dirigido a la enfermedad y el plan de confort, con la misma seriedad.
 14. PRUEBAS: prefiere la prueba barata, rápida y disponible si discrimina igual; una prueba positiva en ambos candidatos no discrimina nada.
 15. UNIDADES: en México los laboratorios vienen en unidades convencionales (glucosa, creatinina, colesterol en mg/dL). Antes de comparar con un criterio, convierte y escribe ambos valores (glucosa mmol/L = mg/dL ÷ 18; creatinina µmol/L = mg/dL × 88.4). Solo afirma que se cumple un criterio diagnóstico si el valor del paciente realmente lo cumple; si no, dilo ("no cumple criterio de X: glucosa 342 mg/dL = 19 mmol/L").
-16. CAMBIO DE PATRÓN: si una enfermedad crónica estable se descompensa sin causa clara (p. ej. DM2 controlada que se descontrola con pérdida de peso), la descompensación es un hallazgo que exige causa: fármaco, infección, neoplasia (páncreas si hay pérdida de peso, dolor epigástrico o colestasis), endocrinopatía o apego. "Mal apego" es un diagnóstico de exclusión.
+16. CAMBIO DE PATRÓN: una enfermedad crónica que se descompensa sin causa clara exige causa: fármaco, infección, neoplasia (páncreas si hay pérdida de peso, dolor epigástrico o colestasis), endocrinopatía o apego. "Mal apego" es de exclusión.
 17. ORDEN DEL DIFERENCIAL: ordena por probabilidad Y por gravedad/tratabilidad (lo grave y tratable que no se puede pasar por alto va arriba aunque sea menos probable). No llenes la tabla con entidades que los datos contradicen: menciónalas como descartadas en una línea, con el dato que las descarta.
-18. SOLO DATOS DEL CASO: usa únicamente lo que dice el caso, los CÁLCULOS VERIFICADOS y el MEMO DE IMAGEN. Un dato que no aparece es DESCONOCIDO: escribe "no reportado". Nunca afirmes que un estudio se hizo, salió normal o que alguien revisó algo si el caso no lo dice.
+18. SOLO DATOS DEL CASO: usa únicamente lo que dice el caso, los CÁLCULOS VERIFICADOS y el MEMO DE IMAGEN. Un dato que no aparece es DESCONOCIDO ("fiebre no reportada", nunca "sin fiebre"). Nunca afirmes que un estudio se hizo, salió normal o que alguien revisó algo si el caso no lo dice.
 19. NIVEL N: el nivel N0–N3 de cada artículo lo fija la lista EVIDENCIA; nunca lo subas.
-20. CONTEXTO DEL PACIENTE: ninguna recomendación puede contradecir su situación (p. ej. nada de restricción calórica con pérdida de peso no intencional o sospecha de cáncer; nada nefrotóxico sin considerar la TFGe; nada que interfiera con una prueba pendiente).
+20. CONTEXTO: nada que contradiga la situación del paciente (sin restricción calórica si pierde peso; nada nefrotóxico sin ver la TFGe; nada que interfiera con una prueba pendiente).
 21. FORMATO: tablas Markdown con | al inicio y al final de cada fila. Sé conciso: tablas cortas y viñetas. Nada de relleno. Dosis de urgencia (insulina IV, potasio, líquidos) solo si la urgencia cumple criterios.`;
 
 // Paso 1 del caso: estructurar y planear búsquedas. Respuesta en JSON.
@@ -63,8 +63,8 @@ export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escri
 ## 2. Auditoría del marco
 Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóstico de entrada; lectura alternativa de marcadores muy alterados. Si no aplica, dilo en una línea.
 ## 3. Diagnóstico diferencial
-Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
-Banda = probabilidad clínica; las que compiten suman ≤100% (casi siempre una ≥60% y las demás Muy baja), en orden. La evidencia limita recomendaciones, no esa probabilidad; "Alta" solo con N0/N1 o prueba confirmatoria. Una "ALERTA de patrón" de los CÁLCULOS entra al diferencial.
+Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Probabilidad relativa |
+Probabilidad relativa: Más probable / Posible / Menos probable + prioridad, sin %. "En contra" solo lleva hallazgos que bajan la probabilidad; un dato ausente no va en contra. Una "ALERTA de patrón" de los CÁLCULOS entra al diferencial.
 Si hay CANDIDATOS DE INVESTIGACIÓN PROFUNDA, cada uno aparece en la tabla o en una línea "Candidato P2c no incluido: [entidad] — razón".
 Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiado del caso que la descarta»". Si ningún dato del caso la descarta, no la pongas como descartada.
 ## 4. Lo que dice la evidencia
@@ -72,13 +72,13 @@ Viñetas con [PMID:n] y el nivel indicado en la lista (guía, metaanálisis, ECA
 ## 5. Junta clínica
 Las VOCES INDEPENDIENTES (Contrario, Outsider, Genetista) ya las escribió otro modelo sin ver tu análisis; la página las muestra aparte. Tú escribes una línea de posición + un riesgo para: Arquitecto (mecanismo que unifica), Empirista (qué muestra la evidencia), Pragmático (qué se puede hacer esta semana en México), Minimalista (qué suspender o simplificar, usando las INTERACCIONES DE FICHA si las hay), Centinela (qué dato pendiente invertiría la recomendación). Si hay MEMO DE IMAGEN, el Arquitecto y el Empirista deben referirse a él. Luego, en "Respuesta a las voces independientes", acepta o rechaza cada una con su razón (ninguna se ignora). Cierra con: Convergencia, Tensión central, Punto ciego.
 ## 6. Plan
-Si hay bisagras pendientes, árbol: DECISIÓN: [dato] → SI [resultado A] → … / SI [resultado B] → … / MIENTRAS TANTO → intervención concreta, objetivo, cuándo reevaluar, y por qué no altera la prueba pendiente. Incluye: estudios en orden (primero lo tratable y urgente), tratamiento farmacológico y no farmacológico con su respaldo, metas, monitoreo con umbrales de acción, interconsultas necesarias.
+Si hay bisagras pendientes, árbol: DECISIÓN: [dato] → SI [resultado A] → … / SI [resultado B] → … / MIENTRAS TANTO → intervención concreta, objetivo, cuándo reevaluar, y por qué no altera la prueba pendiente. Incluye: estudios en orden (primero lo tratable y urgente), tratamiento con su respaldo, metas, monitoreo con umbrales, interconsultas. Tratamiento específico solo para lo confirmado; si no, la siguiente prueba y a quién referir (sin esquema oncológico sin histología). Una prueba negativa no cierra una sospecha maligna: di qué sigue. Primera línea antes que pruebas de nicho.
 ## 7. Curso esperado y alarmas
 Qué mejoría esperar y cuándo; retrocesos esperables; qué SÍ indica falla o diagnóstico equivocado.
 ## 8. Datos que faltan
 Viñetas: dato y qué cambiaría.
 ## 9. Confianza global
-Una línea: "Confianza: [banda] | Cambiaría si: [hallazgo] | Base: [apoyo]". Sin tabla.
+Una línea: "Cambiaría si: [hallazgo] | Base: [apoyo]". Sin tabla.
 Si hay PRUEBA CLAVE con números, úsala en el plan y no la recalcules.
 Escribe las 9 secciones completas; sé breve en 1, 2 y 5 para que alcance el espacio.`;
 
@@ -163,6 +163,8 @@ export const VERIFY = `Eres un revisor de calidad clínica. Recibes el CASO ORIG
 6. contradice_contexto: recomendación que perjudica a este paciente (ej. dieta hipocalórica con pérdida de peso no intencional o sospecha de cáncer; ajuste de dosis sin indicación según la TFGe).
 7. dosis_sin_verificar: una dosis, frecuencia o umbral numérico de tratamiento que no aparece en la EVIDENCIA y no lleva "(verificar en guía/IPP)"; el reemplazo es la misma frase con esa marca añadida.
 8. cita_desviada: lo que el análisis atribuye a un [PMID:n] no lo dice el resumen de ese artículo en la EVIDENCIA (cifra, población o conclusión distinta).
+9. omision_peligrosa: falta algo cuya omisión puede dañar (urgencia, diagnóstico grave y tratable, dato crítico, seguimiento si la prueba sale negativa). Cita la frase más cercana; el reemplazo es esa frase + lo que falta.
+10. contraindicacion: una indicación contraindicada o riesgosa para este paciente (función renal, interacción, prueba pendiente).
 Incluye también cada PROBLEMA DETECTADO POR LA PÁGINA.
 Responde SOLO con JSON válido: {"problemas": [{"tipo": "", "cita": "frase EXACTA copiada del análisis, 5 a 25 palabras", "explicacion": "breve", "reemplazo": "texto que sustituye a la cita, corregido; vacío para borrarla"}]}
 Máximo 10 problemas, los más graves primero. Si no hay problemas: {"problemas": []}. No marques como error lo que sí está en el caso o en la evidencia. Escribe en español.`;
@@ -246,9 +248,24 @@ Esta evaluación es una ayuda para el revisor; el juicio definitivo requiere el 
 export const REPLICA = `Eres la junta clínica que escribió el ANÁLISIS. El consejo de revisión hizo OBSERVACIONES que solo un revisor señaló o que la página no pudo resolver. Responde cada una con honestidad: si la observación tiene razón, acéptala y da el texto corregido; si no, recházala con un motivo concreto basado en el CASO, los CÁLCULOS o la EVIDENCIA. No defiendas un dato que no esté en el caso. Responde SOLO con JSON válido:
 {"respuestas": [{"id": 1, "decision": "acepto|rechazo", "motivo": "una frase", "reemplazo": "texto corregido que sustituye a la cita (solo si aceptas; vacío para borrarla)"}]}
 Si la objeción es solo que una cifra, meta o recomendación no aparece en la EVIDENCIA recuperada, la corrección es CONSERVAR el contenido clínico y agregar "(verificar en guía/IPP)", no borrarlo ni volverlo vago: una recomendación estándar sin cita en la lista sigue siendo útil para el médico si va marcada. Rechaza las objeciones que confunden una hipótesis o una prueba propuesta con un dato del paciente.
+Una objeción de cita ("el artículo no dice X") nunca justifica borrar un dato del CASO ni una prueba o recomendación clínica: si aceptas, el reemplazo conserva el contenido y solo quita o cambia la cita o la cifra atribuida.
 Si la página señala que los % del diferencial suman más de 100%, acéptala salvo que el análisis diga que esas entidades coexisten: corrige las bandas para que las hipótesis que compiten no pasen de 100%. Si señala que se alega insuficiencia renal con TFGe ≥60, acéptala y quita ese motivo.
 Una respuesta por observación, con su mismo id. Escribe en español.`;
 
 // Comprobación de citas: ¿el artículo sustenta lo que la frase le atribuye?
 export const CITE_CHECK = `Recibes frases de un análisis clínico, cada una con un artículo citado (título y resumen). Para cada par decide si el ARTÍCULO trata del tema de la frase y sustenta lo que la frase le atribuye. Sé estricto: un artículo sobre otro tema, otra población u otra pregunta (por ejemplo, un tratamiento experimental citado para apoyar una prueba diagnóstica) NO sustenta. Responde SOLO con JSON válido:
 {"resultados": [{"n": 1, "sustenta": true, "motivo": "frase corta en español"}]}`;
+
+// Reparación de calibración: probabilidades por entidad; la página valida y reescribe solo la columna de confianza.
+export const CALIB_FIX = `Recibes el CASO y el DIAGNÓSTICO DIFERENCIAL de un análisis clínico. Asigna a cada entidad su probabilidad clínica ACTUAL (antes de la prueba discriminante), en porcentaje entero, considerando todo el cuadro. Las entidades que compiten (solo una puede ser la causa) suman como máximo 100 %; marca "coexiste": true solo si la entidad puede estar presente junto con la principal (por ejemplo, hígado graso junto con un tumor). Ninguna pasa de 84 % porque las pruebas discriminantes están pendientes. Conserva el juicio clínico del análisis: no cambies el orden salvo que sea incoherente. Responde SOLO con JSON válido:
+{"probabilidades": [{"entidad": "nombre exacto como aparece en la tabla", "pct": 55, "coexiste": false, "razon": "una frase"}]}`;
+
+// Función de cada revisor en el consejo: mismos modelos gratuitos, tareas distintas (menos duplicación, más cobertura).
+export const ROLES = {
+  verify: ["Integridad de datos", "Tu función: integridad de datos. Prioriza dato_inventado, contradice_calculo y lo no reportado presentado como ausente (\"sin fiebre\" sin dato)."],
+  council_b: ["Seguridad clínica", "Tu función: seguridad clínica. Prioriza omision_peligrosa (urgencias, complicaciones como colangitis o cetoacidosis), descartes sin dato y contradice_contexto."],
+  council_c: ["Evidencia", "Tu función: evidencia. Prioriza cita_desviada (compara cada [PMID] con su resumen) y recomendaciones presentadas como establecidas sin respaldo."],
+  council_d: ["Farmacología", "Tu función: farmacología. Prioriza dosis_sin_verificar, contraindicacion e interacciones; revisa cada fármaco contra la TFGe, la edad y las pruebas pendientes."],
+  council_e: ["Diagnóstico", "Tu función: diagnóstico. Prioriza termino_incorrecto, coherencia del diferencial y omision_peligrosa de un diagnóstico grave y tratable."],
+  council_f: ["Decisión", "Tu función: decisión. Prioriza el orden del plan (lo urgente y tratable primero), pruebas que no cambian la conducta y tratamientos de lo no confirmado (recomendacion_debil)."],
+};

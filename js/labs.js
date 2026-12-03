@@ -71,6 +71,25 @@ export function verifiedCalcs(text) {
   if (ok(L.k) && L.k < 3.3) out.push(`Potasio ${L.k} mEq/L (<3.3): no iniciar insulina hasta reponerlo.`);
   out.push(...trendLines(text));
   out.push(...redFlagPatterns(text, L));
+  out.push(...criticalMissing(text, L).map(x => `DATO CRÍTICO FALTANTE: ${x.dato}. ${x.por_que}`));
+  return out;
+}
+
+// Datos críticos que faltan, por reglas fijas: lo no reportado es desconocido, no ausente.
+export function criticalMissing(text, L = extractLabs(text)) {
+  const t = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const has = re => re.test(t); const out = [];
+  const ketoData = has(/\bph\b|bicarbonato|hco3|beta-?\s?hidroxibutirato|cetonas? (?:en )?(?:sangre|sericas?|capilares?)|cetonemia|brecha anionica|anion gap/);
+  if ((L.glu >= 250 || (has(/descontrol|descompensaci/) && L.glu >= 200)) && !ketoData)
+    out.push({ dato: "pH venoso, bicarbonato y cetonas en sangre (β-hidroxibutirato)", por_que: `Sin ellos no se puede descartar cetoacidosis${has(/cetonuria|cetonas en orina/) ? "; la cetonuria negativa no basta" : ""}.`, clave: "cad" });
+  const fa = /fosfatasa alcalina\s*(?:de|=|:)?\s*(\d+)/.exec(t), cholest = (fa && +fa[1] >= 200) || has(/\bggt\s*(?:de|=|:)?\s*[2-9]\d\d|acolia|heces (?:claras|blancas|acolicas)|coluria|ictericia|bilirrubina total\s*(?:de|=|:)?\s*(?:1\.[5-9]|[2-9])/);
+  if (cholest) {
+    if (!has(/bilirrubina (?:directa|conjugada|indirecta)/)) out.push({ dato: "bilirrubina directa e indirecta", por_que: "Confirma si la colestasis es conjugada (obstructiva o hepatocelular).", clave: "bd" });
+    if (!has(/leucocit|biometria|\bbh\b|neutrofil/)) out.push({ dato: "biometría hemática con leucocitos", por_que: "Junto con la temperatura, necesaria para descartar colangitis.", clave: "bh" });
+    if (!has(/\binr\b|tiempo de protrombina|\btp\b|coagulacion/)) out.push({ dato: "tiempos de coagulación (TP/INR)", por_que: "Antes de procedimientos biliares o biopsia; también refleja función hepática.", clave: "coag" });
+  }
+  if (!has(/\bfc\b|frecuencia cardiaca|lpm|\bta\b|tension arterial|presion arterial|\d{2,3}\/\d{2,3}\s*mm ?hg|temperatura|\d{2}(?:\.\d)?\s*°?\s*c\b|satur|sato2|spo2/))
+    out.push({ dato: "signos vitales (FC, TA, temperatura, SatO2) y exploración abdominal", por_que: "No reportados: fiebre, taquicardia o hipotensión cambiarían la urgencia.", clave: "sv" });
   return out;
 }
 

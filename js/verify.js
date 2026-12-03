@@ -24,7 +24,7 @@ export function findLoose(haystack, needle) {
 }
 
 export function codeChecks(analysis, { caseText = "", articles = [] } = {}) {
-  const issues = [...numberGate(analysis, articles)];
+  const issues = [...numberGate(analysis, articles, caseText)];
   const caseN = norm(caseText);
   const tiers = new Map(articles.map(a => [a.pmid, a.ntier || ""]));
   issues.push(...renalCheck(analysis, caseText));
@@ -75,6 +75,12 @@ export function calibrationCheck(analysis, tiers = new Map()) {
       if (!strong && (ids.length || /\bN[23]\b/.test(r))) issues.push({ tipo: "calibracion", cita: (r.match(/Confianza[^|]*Alta[^|]*/i) || r.match(/\bAlta\b[^|]*/i))[0].trim().slice(0, 120).replace(/\s\S*$/, ""),
         explicacion: "Confianza alta apoyada solo en evidencia de bajo nivel (N2/N3): la confianza no puede superar la certeza de la evidencia.", reemplazo: "" });
     }
+  }
+  // "Alta" en el diferencial: cada entidad tiene su prueba discriminante pendiente, así que no hay confirmación.
+  for (const r of rows) if (/\|\s*(?:\*\*)?Alta\b/i.test(r) || /Confianza[^|]*\bAlta\b/i.test(r)) {
+    const hit = r.match(/\bAlta\b[^|]*/i);
+    if (hit && !issues.some(i => i.cita === hit[0].trim())) issues.push({ tipo: "calibracion", cita: hit[0].trim(), reemplazo: "",
+      explicacion: "«Alta» (≥85 %) en el diferencial exige una prueba confirmatoria; aquí la prueba discriminante sigue pendiente." });
   }
   // El orden del diferencial y su confianza deben coincidir: la primera hipótesis no puede ser la menos probable.
   const BAND = [[/muy baja/i, 0], [/\bbaja\b/i, 1], [/moderada/i, 2], [/\balta\b/i, 3]];
@@ -137,10 +143,14 @@ export function applyFixes(text, fixes) {
 // Solo se revisan números con contexto estadístico (%, HR, OR, RR, AUC, NNT, IC, sensibilidad…),
 // para no confundirlos con los valores del paciente.
 const STAT = /(\d+(?:[.,]\d+)?)\s*%|\b(?:HR|OR|RR|AUC|NNT|NNH|IC|CI|sensibilidad|especificidad|reducci[oó]n|riesgo relativo|hazard ratio)\b[^\d\n]{0,15}(\d+(?:[.,]\d+)?)/gi;
-export function numberGate(analysis, articles = []) {
+// Bandas de confianza ("Moderada (60‑85 %)", "Alta [≥85 %]", "Baja‑moderada 30–70%"): son juicio del análisis, no cifras del artículo.
+const BAND_RE = /\b(?:muy\s+)?(?:alta|moderada|baja)(?:\s*[‐‑–—-]\s*(?:alta|moderada|baja))?\b\s*[\[(]?\s*[~≈≥>≤<]?\s*\d{1,3}\s*%?\s*(?:[‐‑–—-]\s*\d{1,3}\s*%?)?\s*[\])]?/gi;
+export function numberGate(analysis, articles = [], caseText = "") {
   const byId = new Map(articles.map(a => [a.pmid, (a.title + " " + a.abstract).replace(/(\d),(\d{3})\b/g, "$1$2")]));
+  const caseNums = (String(caseText).match(/\d+(?:[.,]\d+)?/g) || []).map(x => parseFloat(x.replace(",", ".")));
   const issues = [];
-  for (const raw of analysis.split("\n")) {
+  for (const raw0 of analysis.split("\n")) {
+    const raw = raw0.replace(BAND_RE, " ");
     const ids = [...raw.matchAll(/PMID\s*:?\s*(\d{5,9})/gi)].map(m => m[1]).filter(id => byId.has(id));
     if (!ids.length) continue;
     const src = ids.map(id => byId.get(id)).join(" ");
@@ -148,8 +158,9 @@ export function numberGate(analysis, articles = []) {
     for (const m of raw.matchAll(STAT)) {
       const v = parseFloat((m[1] || m[2]).replace(",", "."));
       if (!Number.isFinite(v) || v === 0) continue;
-      const found = srcNums.some(x => Math.abs(x - v) < 0.051 || Math.abs(x * 100 - v) < 0.6 || Math.abs(x - v * 100) < 0.6);
-      if (!found) issues.push({ tipo: "cita_desviada", cita: clip(raw.replace(/^[-*\s]+/, ""), 200),
+      const found = srcNums.some(x => Math.abs(x - v) < 0.051 || Math.abs(x * 100 - v) < 0.6 || Math.abs(x - v * 100) < 0.6)
+        || caseNums.some(x => Math.abs(x - v) < 0.051); // un valor del propio paciente no se atribuye al artículo
+      if (!found) issues.push({ tipo: "cita_desviada", cita: clip(raw0.replace(/^[-*\s]+/, ""), 200),
         explicacion: `La cifra ${m[1] || m[2]} no aparece en el resumen de PMID ${ids.join(", ")}.` });
     }
   }
@@ -214,7 +225,7 @@ export function isPatientClaim(p, analysis = "") {
 // Candado de dosis y metas numéricas (regla del skill: "look up, don't guess").
 // En junta, plan y curso esperado, toda dosis o meta con número que no tenga cita (PMID / ficha) ni marca de
 // verificación recibe "(verificar en guía/IPP)". Se respetan los datos que ya venían en el caso.
-const DOSE = /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|g|UI|U|unidades)(?:\s*\/\s*(?:kg|d[ií]a|h))?(?:\s*(?:c\/\s*\d+\s*h|cada\s+\d+\s*h(?:oras)?|al\s+d[ií]a|\/d[ií]a|diarios?))?\b/gi;
+const DOSE = /\b(?:\d{1,3}(?:[ ,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:mg|mcg|µg|g|UI|U|unidades)(?:\s*\/\s*(?:kg|d[ií]a|h))?(?:\s*(?:c\/\s*\d+\s*h|cada\s+\d+\s*h(?:oras)?|al\s+d[ií]a|\/d[ií]a|diarios?))?\b/gi;
 const TARGET = /\b\d+(?:[.,]\d+)?\s*[‐‑‒–—-]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%)(?:\s*\([^)]{0,30}\))?/gi;
 // Umbral con comparador ("< 180 mg/dL", "≥ 1.2 g/kg/día"): solo en líneas de metas, objetivos o umbrales de acción.
 const COMP = /[<>≤≥]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%|g\/kg(?:\/d[ií]a)?|kcal\/kg(?:\/d[ií]a)?)/gi;
@@ -234,17 +245,19 @@ export function doseLock(analysis, caseText = "") {
     const res = [TARGET, DOSE, ...(targets || TARGET_LINE.test(line) ? [COMP] : [])];
     for (const re of res) for (const m of line.matchAll(re)) {
       const ctx = line.slice(Math.max(0, m.index - 40), m.index).toLowerCase();
-      if (re === DOSE && !/(iniciar|inicio|dosis|reducir|reduce|aumentar|subir|bajar|ajustar|administrar|dar|a\s*$|con\s*$|insulina|metformina|\w+(ina|ida|ol|an|il|ona|ato)\s*$)/i.test(ctx)) continue;
+      if (re === DOSE && !/(iniciar|inicio|dosis|reducir|reduce|aumentar|subir|bajar|ajustar|administrar|añadir|agregar|aplicar|usar|indicar|dar|a\s*$|con\s*$|insulina|metformina|lispro|aspart|glulisina|glargina|detemir|degludec|nph|regular|\w+(ina|ida|ol|an|il|ona|ato)\s*$)/i.test(ctx)) continue;
       // Dato del propio caso: la misma cifra con su unidad ya está en el caso (850 mg no cubre 50 mg),
       // y en una dosis, además, sin verbo de cambio (reducir a 500 mg es una indicación nueva).
       const num = m[0].match(/\d+(?:[.,]\d+)?/)[0], unit = (m[0].slice(m[0].indexOf(num) + num.length).trim().match(/^[a-zµ%]+/i) || [""])[0].toLowerCase();
       const inCase = new RegExp(`(?:^|[^0-9.,])${num.replace(".", "\\.")}\\s*${unit}`).test(caseF);
       const change = /(reducir|reduce|aumentar|subir|bajar|ajustar|iniciar|cambiar)\b[^.;]*$/i.test(ctx);
       if (inCase && !change) continue;
-      marks.push({ end: m.index + m[0].length, txt: m[0] });
+      marks.push({ start: m.index, end: m.index + m[0].length, txt: m[0], dose: re === DOSE });
     }
+    // Dosis de un fármaco sin respaldo: se retira la cifra. Meta o umbral: se conserva con la marca de verificar.
     for (const mk of marks.sort((a, b) => b.end - a.end).filter((x, i, arr) => arr.findIndex(y => y.end === x.end) === i)) {
-      l = l.slice(0, mk.end) + " (verificar en guía/IPP)" + l.slice(mk.end); locked.push(mk.txt);
+      l = mk.dose ? l.slice(0, mk.start) + "dosis por definir según guía/IPP" + l.slice(mk.end) : l.slice(0, mk.end) + " (verificar en guía/IPP)" + l.slice(mk.end);
+      locked.push(mk.dose ? `${mk.txt} (retirada)` : mk.txt);
     }
     out.push(l);
   }
@@ -264,4 +277,76 @@ export function renalCheck(analysis, caseText = "") {
       explicacion: `La TFGe calculada por la página es ${g[1]} mL/min/1.73 m² (≥60) y el caso no menciona albuminuria ni lesión aguda: no hay insuficiencia renal que justifique esta frase.` });
   }
   return out.slice(0, 3);
+}
+
+// ¿La objeción "X no aparece en el resumen" es falsa? Se comprueba por código antes de que llegue a la réplica.
+// Falsa si X (o su equivalente en inglés) sí está en el resumen del artículo citado en esa línea, o si X es un dato
+// del propio paciente (los datos del caso no se atribuyen al artículo). Devuelve el motivo o "".
+const ES_EN = { sensibilidad: "sensitiv", especificidad: "specific", diabetes: "diabet", creatinina: "creatinin", bilirrubina: "bilirubin",
+  cancer: "cancer", pancreas: "pancrea", pancreatico: "pancrea", elastografia: "elastograph", colangiopancreatografia: "cholangiopancreat",
+  resonancia: "magnetic resonance", tomografia: "tomograph", insulina: "insulin", glucosa: "glucose", hemoglobina: "hemoglobin",
+  mortalidad: "mortalit", riesgo: "risk", "perdida de peso": "weight loss", peso: "weight", edad: "age", elastasa: "elastase",
+  fosfatasa: "phosphatase", ictericia: "jaundice", colestasis: "cholesta", metformina: "metformin", sulfonilurea: "sulfonylurea",
+  hipoglucemia: "hypoglyc", tabaquismo: "smok", lipasa: "lipase", tc: "computed tomography", "reciente inicio": "new-onset" };
+const foldTxt = t => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+export function refutedCiteClaim(p, analysis, articles = [], caseText = "") {
+  if (!p || !/cita_desviada|frase_no_textual/.test(p.tipo || "")) return "";
+  const m = String(p.explicacion || "").match(/(?:^|[.;]\s)(?:la|el|las|los)?\s*((?:[^.;]|\d\.\d){2,60}?)\s+no (?:aparece|se menciona|está|se encuentra)/i);
+  if (!m) return "";
+  let x = foldTxt(m[1]).replace(/^(cifra|dato|valor|termino|palabra|mencion de|referencia a)\s+/, "").trim();
+  if (!x || x.length < 2) return "";
+  // Dato del paciente: no se le atribuye al artículo.
+  const num = x.match(/^\d+(?:[.,]\d+)?$/);
+  if (num ? new RegExp(`(?:^|[^0-9.,])${x.replace(".", "\\.")}(?![0-9])`).test(foldTxt(caseText)) : foldTxt(caseText).includes(x))
+    return `«${m[1]}» es un dato del caso, no algo atribuido al artículo.`;
+  // Artículos citados en la línea de la frase (o en la explicación).
+  const line = String(analysis).split("\n").find(l => findLoose(l, p.cita) !== -1) || "";
+  const ids = [...new Set([...(line + " " + p.explicacion).matchAll(/PMID\s*:?\s*(\d{5,9})/gi)].map(z => z[1]))];
+  const src = foldTxt(articles.filter(a => ids.includes(String(a.pmid))).map(a => a.title + " " + a.abstract).join(" "));
+  if (!src) return "";
+  if (num) { const v = parseFloat(x.replace(",", ".")); const nums = (src.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+    return nums.some(n => Math.abs(n - v) < 0.051 || Math.abs(n * 100 - v) < 0.6) ? `la cifra ${m[1]} sí está en el resumen (PMID ${ids.join(", ")}).` : ""; }
+  const keys = Object.keys(ES_EN).filter(k => x.includes(k)).map(k => ES_EN[k]);
+  if (keys.length && keys.every(k => src.includes(k))) return `el resumen (PMID ${ids.join(", ")}) sí trata «${m[1]}».`;
+  if (src.includes(x)) return `el resumen (PMID ${ids.join(", ")}) sí menciona «${m[1]}».`;
+  return "";
+}
+
+// Una corrección por cita dudosa solo puede quitar la cita, el nivel o la cifra atribuida; nunca contenido clínico.
+const CITE_ONLY = /^(pmid|n[0-3]|sens|esp|sensibilidad|especificidad|ic|ci|or|rr|hr|auc|nnt|vpp|vpn)$/;
+export function removesClinicalContent(cita, reemplazo) {
+  const words = t => foldTxt(t).replace(/\[?pmid\s*:?\s*\d+\]?/g, " ").split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !/^\d/.test(w) && !CITE_ONLY.test(w));
+  const after = new Set(words(reemplazo));
+  return words(cita).filter(w => !after.has(w));
+}
+
+// Bandas a partir de una probabilidad (%). Mientras la prueba discriminante esté pendiente, el tope es 84 %.
+export function bandOf(pct) { return pct >= 85 ? "Alta" : pct >= 60 ? "Moderada" : pct >= 30 ? "Baja" : "Muy baja"; }
+
+// Aplica probabilidades validadas al diferencial (sección 3) y a la confianza global (sección 9).
+// probs: [{entidad, pct, coexiste}]. Devuelve { text, changed } o null si no se pudo aplicar con seguridad.
+export function applyCalibration(analysis, probs) {
+  const m = analysis.match(/^#{1,3}\s*3\b[^\n]*\n([\s\S]*?)(?=^#{1,3}\s*\d|$(?![\s\S]))/m);
+  if (!m || !Array.isArray(probs) || !probs.length) return null;
+  const list = probs.filter(p => p && p.entidad && Number.isFinite(+p.pct)).map(p => ({ ...p, pct: Math.max(1, Math.min(84, Math.round(+p.pct))) }));
+  const competing = list.filter(p => !p.coexiste);
+  const sum = competing.reduce((t, p) => t + p.pct, 0);
+  if (sum > 100) for (const p of competing) p.pct = Math.max(1, Math.floor(p.pct * 100 / sum)); // se escala para no pasar de 100 %
+  const BANDTXT = /\b(?:muy\s+)?(?:alta|moderada|baja)(?:\s*[‐‑–—-]\s*(?:alta|moderada|baja))?\b\s*(?:[\[(][^\])]*[\])])?/i;
+  let changed = 0;
+  const sec = m[1].split("\n").map(line => {
+    if ((line.match(/\|/g) || []).length < 3 || /^\s*\|?\s*:?-{2,}/.test(line)) return line;
+    const cells = line.split("|"); const name = foldTxt(cells.find(c => c.trim()) || "");
+    const p = list.find(x => { const e = foldTxt(x.entidad); return name.includes(e.slice(0, 18)) || e.includes(name.trim().slice(0, 18)); });
+    if (!p) return line;
+    const idx = cells.findIndex((c, i) => i > 1 && BANDTXT.test(c));
+    if (idx === -1) return line;
+    cells[idx] = cells[idx].replace(BANDTXT, `${bandOf(p.pct)} (~${p.pct} %${p.coexiste ? ", puede coexistir" : ""})`); changed++;
+    return cells.join("|");
+  }).join("\n");
+  if (!changed) return null;
+  let text = analysis.replace(m[1], sec);
+  const top = Math.max(...list.map(p => p.pct));
+  text = text.replace(/(Confianza\s*:?\s*(?:\*\*)?)\s*(?:muy\s+)?(?:alta|moderada|baja)\b[^|\n]*/i, (all, pre) => `${pre.replace(/\s*$/, " ")}${bandOf(top)} `);
+  return { text, changed, applied: list };
 }

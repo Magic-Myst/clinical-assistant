@@ -123,6 +123,8 @@ export function parsePubmedXML(doc) {
     if (lv.rank > 1 && /\b(guidelines?|consensus (statement|meeting|conference|report|recommendations)|position statement|practice recommendations|standards of (medical )?care)\b/i.test(title)) lv = LEVELS[0];
     // Una "revisión sistemática" sin búsqueda sistemática ni metaanálisis en el resumen se trata como revisión narrativa.
     const absAll = title + " " + parts.map(p => p.text).join(" ");
+    // Sin tipo útil en PubMed, pero el resumen describe una cohorte o casos y controles: estudio observacional.
+    if (lv.key === "otro" && /\b(cohort|retrospective|prospective|case-control|registry|population-based|nationwide|database study)\b/i.test(absAll)) lv = LEVELS.find(l => l.key === "obs");
     if (lv.key === "ma" && !/systematic|meta-?analy|pooled|prisma|searched|databases|medline|embase|cochrane/i.test(absAll)) lv = LEVELS.find(l => l.key === "rev");
     out.push({
       pmid, title, journal, year, doi, pubTypes, retracted, flags,
@@ -165,13 +167,14 @@ export function createSources({ getText, parseXML }) {
   // sin duplicados, ordenados por nivel de evidencia y luego por año.
   async function searchPubmed(queries, onProgress = () => {}) {
     const ids = new Map(); const log = []; const termsById = new Map();
-    for (const q of queries) {
+    const qIndex = new Map();
+    for (const [qi, q] of queries.entries()) {
       onProgress(`PubMed: ${q.label}…`);
       try {
         const r = await esearch(q.term, q.retmax);
         log.push({ label: q.label, term: q.term, found: r.count, used: r.ids.length });
         for (const id of r.ids) {
-          if (!ids.has(id)) ids.set(id, q.label);
+          if (!ids.has(id)) { ids.set(id, q.label); qIndex.set(id, qi); }
           if (q.terms?.length) termsById.set(id, [...(termsById.get(id) || []), ...q.terms]);
         }
       } catch (e) {
@@ -184,7 +187,7 @@ export function createSources({ getText, parseXML }) {
     // Si el filtro dejaría menos de 3 artículos, no se aplica (mejor algo que nada), y se avisa.
     const relaxed = offTopic.length > 0 && arts.length - retracted.length - offTopic.length < 3;
     if (relaxed) offTopic = [];
-    for (const a of arts) a.found = ids.get(a.pmid) || "";
+    for (const a of arts) { a.found = ids.get(a.pmid) || ""; a.qi = qIndex.has(a.pmid) ? qIndex.get(a.pmid) : 99; }
     const kept = arts.filter(a => !a.retracted && !offTopic.includes(a))
       .sort((a, b) => a.rank - b.rank || (+b.year || 0) - (+a.year || 0));
     return { articles: kept, retracted, offTopic, relaxed, log };

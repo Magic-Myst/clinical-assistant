@@ -6,6 +6,10 @@ import { isPatientClaim, calibrationCheck } from "../js/verify.js";
 import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { drugsFromText } from "../js/dict.js";
+import { safetyFixes } from "../js/safety.js";
+import { criticalMissing } from "../js/labs.js";
+import { readFileSync } from "node:fs";
+import * as PR from "../js/prompts.js";
 import { patternSearches, patternKeyTest, caseSignals } from "../js/patterns.js";
 import { doseLock } from "../js/verify.js";
 import { parseJSONLoose } from "../js/ai.js";
@@ -14,7 +18,7 @@ import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor, parsePubmedXML } from "../js/sources.js";
 import worker, { parseWait, _resetFreeCache, _resetGhCache, _resetDead } from "../worker/worker.js";
 import { joinContinuation } from "../js/ai.js";
-import { renalCheck } from "../js/verify.js";
+import { renalCheck, refutedCiteClaim, removesClinicalContent, applyCalibration, bandOf } from "../js/verify.js";
 import * as P from "../js/prompts.js";
 import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess, redFlagPatterns } from "../js/labs.js";
 import { codeChecks, applyFixes, findLoose, numberGate, quoteGate, statGate } from "../js/verify.js";
@@ -602,7 +606,7 @@ await t("JSON cortado por falta de espacio: se rescata lo que llegó", () => {
 await t("Candado de dosis: marca dosis y metas nuevas, respeta las del caso", () => {
   const a = "## 5. Junta\n- Reducir metformina a 500 mg c/12 h.\n## 6. Plan\nMetas: glucemia 110–140 mg/dL.\n- Continuar losartán 50 mg/día.\n- Bilirrubina de 1.9 mg/dL.\n- Iniciar glargina 0.1 U/kg/día [PMID:123].\n## 8. Datos\n- HbA1c 7–8 %";
   const r = doseLock(a, CASO_REAL);
-  assert.match(r.text, /500 mg c\/12 h \(verificar en guía\/IPP\)/); assert.match(r.text, /110–140 mg\/dL \(verificar/);
+  assert.match(r.text, /Reducir metformina a dosis por definir según guía\/IPP/); assert.ok(!/500 mg/.test(r.text)); assert.match(r.text, /110–140 mg\/dL \(verificar/); // la dosis sin respaldo se retira; la meta se marca
   assert.ok(!/50 mg\/día \(verificar/.test(r.text) && !/1\.9 mg\/dL \(verificar/.test(r.text) && !/0\.1 U\/kg\/día \(verificar/.test(r.text) && !/7–8 % \(verificar/.test(r.text), r.text);
   assert.equal(r.locked.length, 2);
 });
@@ -637,6 +641,73 @@ await t("Función renal: alegar insuficiencia renal con TFGe 72 es contradicció
   assert.equal(renalCheck("- glimepirida (hipoglucemia en insuficiencia renal marginal).", "TFGe CKD-EPI 2021 = 72 mL/min").length, 1);
   assert.equal(renalCheck("- glimepirida (hipoglucemia en insuficiencia renal).", "TFGe CKD-EPI 2021 = 45").length, 0);
   assert.equal(renalCheck("Función renal conservada, sin insuficiencia renal.", "TFGe CKD-EPI 2021 = 72").length, 0);
+});
+
+console.log("Versión 3.8");
+const ARTS_REAL = [{ pmid: "40569793", title: "Diagnostic Accuracy of Fecal Elastase-1 Test", abstract: "pooled sensitivity and specificity of 0.94 and 0.69" },
+  { pmid: "34216688", title: "Advances in the epidemiology of pancreatic cancer", abstract: "risk factors such as new-onset diabetes may" }, { pmid: "38851997", title: "MASLD guideline", abstract: "resmetirom fibrosis" }];
+await t("Objeciones falsas de los revisores (caso real): se descartan por código", () => {
+  const an = "| EPI | x | elastasa fecal < 200 µg/g (sens 94 %) | [PMID:40569793] |\n| PDAC | x | lipasa normal, creatinina normal | TC o RMN con colangiopancreatografía (MRCP) | [PMID:34216688] |\n- la aparición de diabetes de reciente inicio es un factor de riesgo PMID 34216688\n| NAFLD | bilirrubina total 1.9 mg/dL (ligera) | elastografía hepática | [PMID:38851997] |";
+  const caso = "creatinina 0.9 mg/dL. Bilirrubina total 1.9 mg/dL.";
+  const ob = (cita, explicacion) => refutedCiteClaim({ tipo: "cita_desviada", cita, explicacion }, an, ARTS_REAL, caso);
+  assert.ok(ob("elastasa fecal < 200 µg/g (sens 94 %)", "La sensibilidad no aparece en el resumen de PMID 40569793."));
+  assert.ok(ob("lipasa normal, creatinina normal", "La creatinina no aparece en el resumen de PMID 34216688."));
+  assert.ok(ob("la aparición de diabetes de reciente inicio es un factor de riesgo", "La diabetes no aparece en el resumen de PMID 34216688."));
+  assert.ok(ob("bilirrubina total 1.9 mg/dL (ligera)", "La cifra 1.9 no aparece en el resumen de PMID 38851997."));
+  assert.equal(ob("elastografía hepática", "La elastografía hepática no aparece en el resumen de PMID 38851997."), ""); // esta sí es válida
+});
+await t("Una corrección de cita no puede borrar una prueba clínica; sí puede quitar la cita o la cifra", () => {
+  assert.deepEqual(removesClinicalContent("TC con protocolo pancreático o RMN con colangiopancreatografía (MRCP)", "TC con protocolo pancreático"), ["rmn", "colangiopancreatografia", "mrcp"]);
+  assert.deepEqual(removesClinicalContent("elastasa fecal < 200 µg/g (sens 94 %)", "elastasa fecal < 200 µg/g"), []);
+  assert.deepEqual(removesClinicalContent("Base: guía MASLD [PMID:38851997] (N0)", "Base: guía MASLD"), []);
+});
+await t("Cifras: la banda «Moderada [60‑85 %]» no es una cifra del artículo; un 30 % inventado sí", () => {
+  const iss = numberGate("| EPI | Moderada [60‑85 %] | PMID 40569793 |\n- riesgo 30 % mayor PMID 34216688", ARTS_REAL);
+  assert.equal(iss.length, 1); assert.match(iss[0].explicacion, /30/);
+});
+await t("Calibración real (suma 265 %, «Alta» sin TC): «Alta» se marca y la corrección validada la arregla", () => {
+  const a = "## 3. Diagnóstico diferencial\n| Entidad | A | B | Prueba | Confianza |\n|---|---|---|---|---|\n| Adenocarcinoma de páncreas (cabeza) | x | y | TC | Alta [≥85 %] | Base |\n| NASH con fibrosis | x | y | elastografía | Moderada [60‑85 %] |\n| Insuficiencia pancreática exocrina | x | y | elastasa | Moderada [60‑85 %] |\n| Hipertiroidismo | x | y | TSH | Baja [30‑60 %] |\n## 4. Evidencia\nx\n## 9. Confianza global\nConfianza: Alta | Cambiaría si: TC | Base: x";
+  assert.ok(calibrationCheck(a).some(i => /exige una prueba confirmatoria/.test(i.explicacion)));
+  const r = applyCalibration(a, [{ entidad: "Adenocarcinoma de páncreas (cabeza)", pct: 90 }, { entidad: "NASH con fibrosis", pct: 40, coexiste: true }, { entidad: "Insuficiencia pancreática exocrina", pct: 25, coexiste: true }, { entidad: "Hipertiroidismo", pct: 30 }]);
+  assert.ok(!calibrationCheck(r.text).some(i => i.tipo === "calibracion"), r.text);
+  assert.match(r.text, /Adenocarcinoma[^\n]*Moderada \(~7\d %\)/); assert.match(r.text, /Confianza: Moderada/); // 84 + 30 se escalan a ≤100
+  assert.equal(bandOf(84), "Moderada"); assert.equal(bandOf(20), "Muy baja");
+});
+
+console.log("Versión 3.8: seguridad clínica de la auditoría");
+const AUDITADO = readFileSync(new URL("./fixtures-analisis-auditado.md", import.meta.url), "utf8");
+await t("Datos críticos faltantes del caso real (los mismos que pidió la auditoría)", () => {
+  const k = criticalMissing(CASO_REAL).map(x => x.clave);
+  assert.deepEqual(k, ["cad", "bd", "bh", "coag", "sv"]);
+  assert.equal(criticalMissing("Glucosa 180 mg/dL, TA 120/80 mmHg, FC 80").length, 0);
+});
+await t("Seguridad: lo no reportado no se presenta como ausente; descartes sin dato se reabren", () => {
+  const r = safetyFixes(AUDITADO, { caseText: CASO_REAL, alert: true, missing: 5 });
+  assert.ok(!/sin fiebre|sin leucocitosis|ni datos de deshidrataci/i.test(r.text), r.text);
+  assert.match(r.text, /fiebre no reportada/); assert.match(r.text, /No descartable aún \(faltan datos\): Colangitis/);
+  assert.match(r.text, /No descartada aún: cetoacidosis/); assert.match(r.text, /- Pancreatitis aguda – «Lipasa normal»/); // la lipasa sí está en el caso
+});
+await t("Seguridad: sin quimioterapia antes de la histología y con ruta si la TC sale negativa", () => {
+  const r = safetyFixes(AUDITADO, { caseText: CASO_REAL, alert: true, missing: 5 });
+  assert.ok(!/gemcitabin|paclitaxel/i.test(r.text)); assert.match(r.text, /comité multidisciplinario tras confirmación histológica/);
+  assert.match(r.text, /ecoendoscopia o RM con CPRM antes de descartar/);
+});
+await t("Seguridad: el diferencial pierde los porcentajes; la confianza global va en tres ejes", () => {
+  const r = safetyFixes(AUDITADO, { caseText: CASO_REAL, alert: true, missing: 5 });
+  const s3 = r.text.split("## 4")[0].split("## 3")[1] || r.text.split("## 6")[0].split("## 3")[1];
+  assert.ok(!/\d\s*%/.test(s3), s3); assert.match(s3, /Adenocarcinoma[^\n]*Más probable/); assert.match(s3, /Hipertiroidismo[^\n]*Menos probable/);
+  assert.match(r.text, /Necesidad de investigar: Alta \| Confirmación diagnóstica: Indeterminada[^\n]*Suficiencia de datos: Incompleta \(5 datos críticos faltan\)/);
+  assert.ok(!/Confianza: Alta/.test(r.text));
+});
+await t("Seguridad: un caso sin esos problemas no se toca", () => {
+  const a = "## 3. Diagnóstico diferencial\n| Entidad | A | B | Prueba | Probabilidad relativa |\n|---|---|---|---|---|\n| Neumonía | fiebre | x | Rx | Más probable |\n## 6. Plan\n- Sin fiebre desde ayer, continuar.";
+  const r = safetyFixes(a, { caseText: "Fiebre de 39 °C hace 3 días, hoy afebril.", alert: false, missing: 0 });
+  assert.match(r.text, /Sin fiebre desde ayer/); // la fiebre sí está en el caso: no se cambia
+});
+await t("Consejo por funciones: seis roles distintos", () => {
+  const roles = Object.values(PR.ROLES).map(r => r[0]);
+  assert.equal(new Set(roles).size, 6); assert.ok(roles.includes("Seguridad clínica") && roles.includes("Farmacología"));
+  assert.match(PR.VERIFY, /omision_peligrosa/); assert.match(PR.VERIFY, /contraindicacion/);
 });
 
 console.log("Sintaxis");

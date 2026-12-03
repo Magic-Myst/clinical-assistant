@@ -205,6 +205,19 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.8: seguridad clínica (a partir de la auditoría externa)
+- **Sin porcentajes inventados:** el diferencial usa probabilidad relativa (Más probable / Posible / Menos probable). Solo hay % cuando la página lo calcula con Bayes desde un estudio citado. La confianza global va en tres ejes, calculados por la página: necesidad de investigar, confirmación diagnóstica y suficiencia de datos.
+- **Desconocido ≠ ausente:** "sin fiebre" sin dato en el caso se convierte en "fiebre no reportada", y un descarte que se apoyaba en eso se reabre.
+- **Datos críticos faltantes por reglas fijas:** cetoacidosis (pH, bicarbonato, cetonas en sangre), colestasis (bilirrubina directa, biometría, coagulación), signos vitales.
+- Cetoacidosis no se descarta sin esos datos. No hay esquema oncológico antes de la histología. Si la TC sale negativa con sospecha maligna, la página agrega la ruta de ecoendoscopia o RM con CPRM.
+- **Dosis sin respaldo: se retira la cifra.** Las metas y los umbrales se conservan con «verificar en guía/IPP».
+- **Consejo por funciones:** integridad de datos, seguridad, evidencia, farmacología, diagnóstico y decisión, con los mismos modelos gratuitos. Hay dos tipos de error nuevos: omisión peligrosa y contraindicación. **Veto clínico:** un error grave de una sola voz se corrige si la página lo verifica.
+- **Objeciones falsas de los revisores** (por ejemplo, "el resumen no dice 94 %" cuando dice 0.94, o "la creatinina no está en el artículo" cuando es un dato del caso) se descartan por código. Una corrección por cita nunca borra contenido clínico.
+- Las cifras de las bandas de confianza y los valores del paciente ya no se toman como datos atribuidos al artículo.
+- **Resumen para decidir** al inicio: alertas, problemas activos, próxima decisión, diferencial con la prueba que lo separa, datos críticos que faltan y confianza en tres ejes. El razonamiento, la evidencia y la auditoría quedan en secciones plegables.
+- La evidencia de los patrones clínicos se elige primero. Ninguna búsqueda trae IA experimental, radiómica ni biopsia líquida, y las cohortes sin tipo en PubMed se reconocen por el resumen.
+- Un redactor de respaldo igual de fuerte (GPT-OSS 120B en otro proveedor) ya no cuenta como capacidad reducida.
+
 ### Worker 1.19
 - Consejo armado con la prueba real de modelos del 2 de diciembre de 2026: Cloudflare retiró DeepSeek, Kimi, Nemotron y QwQ el 20 de noviembre. Revisores: Qwen (Groq/Cloudflare), Google (Gemini/Gemma 4), Zhipu (GLM 4.7), Mistral Small 3.1, NVIDIA Nemotron o Baidu ERNIE (OpenRouter, con respaldo Llama 3.3) y Meta Llama 4 Scout (con respaldo GPT-OSS 20B).
 
