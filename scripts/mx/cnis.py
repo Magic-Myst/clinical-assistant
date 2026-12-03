@@ -43,26 +43,25 @@ def clean(txt):
     return "\n".join(out).replace(" ,", ",").strip()
 
 
-def page_events(page, pno):
-    """Renglones y tablas de una página, en orden vertical."""
-    tables = page.find_tables()
-    boxes = [t.bbox for t in tables]
-    inside = lambda top, x0: any(b[1] - 1 <= top <= b[3] + 1 and b[0] - 1 <= x0 <= b[2] + 1 for b in boxes)
-    ev = []
-    for ln in page.extract_text_lines(layout=False, strip=True):
-        if not inside(ln["top"], ln["x0"]):
-            ev.append((ln["top"], "line", ln["text"].strip()))
-    for t in tables:
-        rows = t.extract()
-        ncol = max((len(r) for r in rows), default=0)
-        ev.append((t.bbox[1], "table", (ncol, rows)))
-    ev.sort(key=lambda e: e[0])
-    return ev
+def page_lines(page):
+    """Renglones de la página a partir de las palabras (con su posición), en orden vertical."""
+    words = page.extract_words(keep_blank_chars=False, use_text_flow=False, x_tolerance=1.5, y_tolerance=2)
+    lines = []
+    for w in sorted(words, key=lambda w: (round(w["top"]), w["x0"])):
+        if lines and abs(lines[-1]["top"] - w["top"]) <= 2.5:
+            lines[-1]["words"].append(w)
+        else:
+            lines.append({"top": w["top"], "words": [w]})
+    for l in lines:
+        l["words"].sort(key=lambda w: w["x0"])
+        l["text"] = " ".join(w["text"] for w in l["words"]).strip()
+        l["x0"] = l["words"][0]["x0"]
+    return lines
 
 
 def parse(pdf_path, fuente, pages=None):
-    meds, cur, section, group = [], None, None, ""
-    cols = None
+    meds, cur, section, group, pending_name = [], None, None, "", None
+    bounds = None  # inicio x de Descripción, Indicaciones y Vía de administración (del encabezado de la tabla)
 
     def close():
         nonlocal cur
@@ -79,61 +78,74 @@ def parse(pdf_path, fuente, pages=None):
 
     with pdfplumber.open(pdf_path) as pdf:
         rng = range(len(pdf.pages)) if not pages else range(pages[0] - 1, min(pages[1], len(pdf.pages)))
-        pending_name = None
         for i in rng:
-            for top, kind, val in page_events(pdf.pages[i], i + 1):
-                if kind == "line":
-                    t = val
-                    if PAGE_HEAD.search(t):
-                        continue
-                    g = GROUP.match(t)
-                    if g:
-                        group = f"Grupo {int(g.group(1))}: {g.group(2).strip()}"
-                        continue
-                    if HEADER.match(t):
-                        if pending_name:
-                            close()
-                            cur = {"nombre": pending_name, "grupo": group, "claves": [], "_descripcion": [], "_indicaciones": [], "_dosis": [],
-                                   "generalidades": [], "embarazo": [], "adversos": [], "contraindicaciones": [], "interacciones": [],
-                                   "fuente": fuente, "pagina": i + 1}
-                            section, pending_name = "tabla", None
-                        continue
-                    hit = None
-                    for key, rx in SECTIONS:
-                        m = rx.match(t)
-                        if m:
-                            hit = key
-                            if key == "embarazo" and m.group(1).strip() and cur:
-                                cur["embarazo"].append(m.group(1).strip())
-                            break
-                    if hit:
-                        section = hit
-                        continue
-                    if NAME.match(t) and not CLAVE.search(t) and re.search(r"[A-ZÁÉÍÓÚÑ]{4}", t):
-                        pending_name = t.strip(" .")  # se confirma si el siguiente renglón es el encabezado de la tabla
-                        continue
-                    if cur and section in ("generalidades", "embarazo", "adversos", "contraindicaciones", "interacciones"):
-                        cur[section].append(t)
-                    elif cur and section == "tabla":  # renglón de la tabla que el PDF no marcó como tabla
-                        cur["claves"] += CLAVE.findall(t)
-                else:
-                    ncol, rows = val
-                    if not cur:
-                        continue
-                    if ncol >= 4 and section in ("tabla", None):
-                        for r in rows:
-                            r = [(c or "") for c in r] + [""] * (4 - len(r))
-                            if HEADER.match(" ".join(r[:3])) or r[0].strip().lower() == "clave":
-                                continue
-                            cur["claves"] += CLAVE.findall(r[0]) + CLAVE.findall(r[1])
-                            d = CLAVE.sub("", r[1]).strip()
-                            if d: cur["_descripcion"].append(d)
-                            if r[2].strip(): cur["_indicaciones"].append(r[2].strip())
-                            if r[3].strip(): cur["_dosis"].append(r[3].strip())
+            page = pdf.pages[i]
+            # Columnas de cada tabla Clave/Descripción/Indicaciones/Dosis a partir de los bordes de sus celdas.
+            colsets = []
+            for tb in page.find_tables():
+                cl = []  # los bordes dobles dan x casi iguales: se agrupan (8 pt) y se toma el primero
+                for x in sorted(c[0] for c in tb.cells):
+                    if not cl or x - cl[-1][-1] > 8: cl.append([x])
+                    else: cl[-1].append(x)
+                xs = [g[0] for g in cl]
+                if len(xs) >= 4:
+                    colsets.append((tb.bbox[1] - 2, tb.bbox[3] + 2, (xs[1] - 1, xs[2] - 1, xs[3] - 1)))
+                elif len(xs) == 3 and xs[0] > 110:  # tabla que sigue de la página anterior, sin columna de clave
+                    colsets.append((tb.bbox[1] - 2, tb.bbox[3] + 2, (xs[0] - 1, xs[1] - 1, xs[2] - 1)))
+            for ln in page_lines(page):
+                for top, bottom, b in colsets:
+                    if top <= ln["top"] <= bottom:
+                        bounds = b; break
+                t = ln["text"]
+                if not t or PAGE_HEAD.search(t):
+                    continue
+                g = GROUP.match(t)
+                if g:
+                    group = f"Grupo {int(g.group(1))}: {g.group(2).strip()}"
+                    continue
+                if re.match(r"^GRUPO\s+\d+[.:]", t):  # grupos de herbolarios
+                    group = t.title(); continue
+                if HEADER.match(t):
+                    if pending_name:
+                        close()
+                        cur = {"nombre": pending_name, "grupo": group, "claves": [], "_descripcion": [], "_indicaciones": [], "_dosis": [],
+                               "generalidades": [], "embarazo": [], "adversos": [], "contraindicaciones": [], "interacciones": [],
+                               "fuente": fuente, "pagina": i + 1}
+                        pending_name = None
+                    section = "tabla"
+                    continue
+                hit = None
+                for key, rx in SECTIONS:
+                    m = rx.match(t)
+                    if m:
+                        hit = key
+                        if key == "embarazo" and m.group(1).strip() and cur:
+                            cur["embarazo"].append(m.group(1).strip())
+                        break
+                if hit:
+                    section, pending_name = hit, None
+                    continue
+                if NAME.match(t) and not CLAVE.search(t) and re.search(r"[A-ZÁÉÍÓÚÑ]{4}", t) and not re.search(r"[a-záéíóúñ]", t):
+                    if section == "tabla" and cur and bounds and ln["x0"] > bounds[0]:
+                        pass  # palabra en mayúsculas dentro de la tabla (TABLETA, SOLUCIÓN INYECTABLE): es descripción
                     else:
-                        txt = "\n".join(" ".join(c for c in r if c) for r in rows if any(r))
-                        if section in ("generalidades", "embarazo", "adversos", "contraindicaciones", "interacciones"):
-                            cur[section].append(txt)
+                        pending_name = t.strip(" .")
+                        continue
+                if not cur:
+                    continue
+                if section == "tabla" and bounds:
+                    parts = [[], [], [], []]
+                    for w in ln["words"]:
+                        c = 0 if w["x0"] < bounds[0] else 1 if w["x0"] < bounds[1] else 2 if w["x0"] < bounds[2] else 3
+                        parts[c].append(w["text"])
+                    clave_txt = " ".join(parts[0])
+                    cur["claves"] += CLAVE.findall(clave_txt)
+                    rest0 = CLAVE.sub("", clave_txt).strip()
+                    if rest0: parts[1].insert(0, rest0)
+                    for k, c in (("_descripcion", 1), ("_indicaciones", 2), ("_dosis", 3)):
+                        if parts[c]: cur[k].append(" ".join(parts[c]))
+                elif section in ("generalidades", "embarazo", "adversos", "contraindicaciones", "interacciones"):
+                    cur[section].append(t)
         close()
     return meds
 
