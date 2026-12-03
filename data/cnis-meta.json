@@ -256,9 +256,28 @@
     "VACUNA CONTRA ROTAVIRUS"
    ],
    "bajas": 0
+  },
+  {
+   "codigo": "5803341",
+   "fecha": "2026-11-10",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5803341&fecha=10/11/2026",
+   "altas": [
+    "IPTACOPAN",
+    "TUCATINIB"
+   ],
+   "cambios": [
+    "ATEZOLIZUMAB",
+    "DURVALUMAB",
+    "LANADELUMAB",
+    "ALTEPLASA",
+    "SEMAGLUTIDA",
+    "TRAMADOL /DEXKETOPROFENO"
+   ],
+   "bajas": 0
   }
  ],
  "revisado_hasta": "2026-12-03",
- "generado": "2026-12-03T20:04Z",
- "total": 1186
+ "generado": "2026-12-03T20:11Z",
+ "total": 1323
 }
