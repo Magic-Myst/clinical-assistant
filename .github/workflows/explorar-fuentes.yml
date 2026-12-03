@@ -4,17 +4,21 @@ jobs:
   explorar:
     runs-on: ubuntu-latest
     steps:
-      - name: Páginas de índice
+      - name: Explorar
         run: |
           set +e
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
-          mkdir -p out
-          curl -sL -A "$UA" -m 60 -o out/imss.html "https://www.imss.gob.mx/profesionales-salud/cuadros-basicos/medicamentos"; echo "imss $?"; ls -la out/imss.html
-          grep -oiE 'href="[^"]+\.pdf"' out/imss.html | head -60
-          curl -sL -A "$UA" -m 60 -o out/csg.html "http://www.csg.gob.mx/Compendio/CNIS/cnis.html"; echo "csg $?"; ls -la out/csg.html; grep -oiE 'href="[^"]+"' out/csg.html | head -60
-          curl -sL -A "$UA" -m 60 -c out/cookies -o out/cofepris.html "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/default.aspx"; echo "cofepris $?"; ls -la out/cofepris.html
-          head -c 6000 out/cofepris.html; echo; grep -oiE '(src|href|action)="[^"]+"' out/cofepris.html | head -60
-          grep -oiE '<(input|select)[^>]+>' out/cofepris.html | head -40
-          curl -sL -A "$UA" -m 60 -o out/g5.pdf "https://www.imss.gob.mx/sites/all/statics/pdf/cuadros-basicos/Grupo-N5-Endocrinologia-y-Metabolismo-R.pdf"; echo "pdf $?"; ls -la out/g5.pdf; file out/g5.pdf
-      - uses: actions/upload-artifact@v4
-        with: { name: fuentes, path: out }
+          get() { curl -sL -A "$UA" -m 90 --compressed -H "Accept-Language: es-MX,es" -o "$1" "$2"; echo "== $2 -> $? $(wc -c < $1) bytes"; }
+          get imss.html "https://www.imss.gob.mx/profesionales-salud/cuadros-basicos/medicamentos"; head -c 900 imss.html; echo
+          get dof.html "https://dof.gob.mx/index_111.php?year=2025&month=04&day=26"; grep -oiE 'nota_detalle\.php\?codigo=[0-9]+[^"]*"[^<]{0,40}<?[^<]{0,200}' dof.html | grep -i -B1 -A1 "compendio\|salubridad" | head; grep -oiE 'codigo=[0-9]+' dof.html | sort -u | head -80 | tr '\n' ' '; echo
+          get dof2.html "https://www.dof.gob.mx/index.php?year=2025&month=04&day=26"; grep -i -o '.\{200\}Compendio.\{200\}' dof2.html | head -5
+          get cof.html "https://www.gob.mx/cofepris/articulos/cofepris-presenta-visor-de-registros-sanitarios-de-medicamentos"; grep -oiE 'href="[^"]*(cofepris|tramites|visor|BRSDM)[^"]*"' cof.html | sort -u | head -30
+          for u in "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/" "https://tramiteselectronicos02.cofepris.gob.mx/brsdm/default.aspx" "https://tramiteselectronicos02.cofepris.gob.mx/BuscadorPublicoRegistrosSanitarios/BusquedaRegistroSanitario.aspx"; do get x.html "$u"; head -c 400 x.html; echo; done
+          get sidof.html "https://sidof.segob.gob.mx/notas/docFuente/5787137"; echo; python3 - <<'PY'
+          import re,html
+          s=open("sidof.html",encoding="utf-8",errors="ignore").read()
+          t=re.sub(r"<[^>]+>"," ",s); t=html.unescape(re.sub(r"\s+"," ",t))
+          i=t.find("Generalidades"); print("SIDOF texto:", len(t)); print(t[max(0,i-2500):i+1500])
+          print("TABLAS:", s.count("<table"), "TR:", s.count("<tr"))
+          m=s.find("<table"); print(s[m:m+3000])
+          PY
