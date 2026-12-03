@@ -68,7 +68,7 @@ export function createClient(getSettings, memory = createMemory()) {
   }
 
   // Llamada a la IA. Si el plan gratuito está saturado, espera lo que pida el proveedor y reintenta.
-  async function chat({ system, user, json = false, maxTokens = 2500, partial = "", task = "main", images = [], avoid = "" }, onWait = () => {}) {
+  async function chat({ system, user, json = false, maxTokens = 2500, partial = "", task = "main", images = [], avoid = "", accept = null }, onWait = () => {}) {
     if (!base()) throw new Error("La IA no está configurada.");
     const userContent = images.length
       ? [{ type: "text", text: user }, ...images.map(url => ({ type: "image_url", image_url: { url } }))] : user;
@@ -86,7 +86,9 @@ export function createClient(getSettings, memory = createMemory()) {
       }, 240000); // los modelos que razonan pueden tardar
       if (r.status === 401) throw Object.assign(new Error("El código de acceso no es válido. Abra de nuevo su enlace personal."), { code: 401 });
       const data = await r.json().catch(() => ({}));
-      if (r.ok && data.content) { if (key) memory.set(key, { content: data.content, model: data.model, provider: data.provider, finish_reason: data.finish_reason, task: data.task }); return data; }
+      // Solo se guarda en memoria una respuesta utilizable: JSON que se puede leer y, si el paso lo pide, completa.
+      const usable = c => { try { if (json) parseJSONLoose(c); return !accept || accept(c); } catch { return false; } };
+      if (r.ok && data.content) { if (key && usable(data.content)) memory.set(key, { content: data.content, model: data.model, provider: data.provider, finish_reason: data.finish_reason, task: data.task }); return data; }
       if (r.status === 429 && attempt < 2) {
         const secs = Math.min(65, Math.max(5, Math.ceil(+data.retry_after || 20)));
         for (let s = secs; s > 0; s--) { onWait(s); await sleep(1000); }

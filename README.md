@@ -204,3 +204,9 @@ node tests/run.mjs
 
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
+
+### 3.3
+- La memoria solo guarda respuestas utilizables: JSON legible y, en el paso que estructura el caso, con diferencial y fármacos. Una estructura incompleta ya no se repite desde la memoria.
+- Respaldo por código: si la IA no lista los fármacos del caso, la página los extrae del texto (nombre + dosis) con su genérico en inglés, para que corran fichas FDA e interacciones. Los valores de laboratorio (mg/dL) no cuentan como fármacos.
+- Se excluyen estudios veterinarios (perros, gatos, equinos, bovinos…) de la evidencia.
+

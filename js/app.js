@@ -1,14 +1,14 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.1";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.1";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.1";
-import * as P from "./prompts.js?v=3.1";
-import { deidentify } from "./deid.js?v=3.1";
-import { translateQuery, looksSpanish } from "./dict.js?v=3.1";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.1";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.1";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.1";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.1";
-import { shrinkImage } from "./images.js?v=3.1";
+import { loadSettings, saveSettings } from "./config.js?v=3.3";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.3";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.3";
+import * as P from "./prompts.js?v=3.3";
+import { deidentify } from "./deid.js?v=3.3";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.3";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.3";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.3";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.3";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.3";
+import { shrinkImage } from "./images.js?v=3.3";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -579,23 +579,26 @@ $("caso-btn").onclick = async () => {
     const memo = memoText(memos);
 
     s.start(2);
-    const r1 = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 2400,
+    const mentionsDrugs = /\b\d+\s*mg\b|metformina|insulina|estatina|omeprazol|losart|enalapril|glimepirida|aspirina/i.test(di.text);
+    const structOk = c => { try { const j = parseJSONLoose(c); return (j.diferencial || []).length > 0 && (!mentionsDrugs || (j.farmacos || []).length > 0); } catch { return false; } };
+    const r1 = await client.chat({ accept: structOk, system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 2400,
       user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") + (memo ? "\n\n" + memo : "") }, wait(2));
     let st = null;
     try { st = parseJSONLoose(r1.content); } catch { /* se reintenta abajo */ }
     // Si la estructura llegó cortada o vacía (sin diferencial o sin fármacos cuando el caso los menciona), se pide otra vez
     // a otro modelo y con más espacio: sin esta fase se pierden fármacos, interacciones, prueba clave y datos pendientes.
-    const mentionsDrugs = /\b\d+\s*mg\b|metformina|insulina|estatina|omeprazol|losart|enalapril|glimepirida|aspirina/i.test(di.text);
     if (!st || !(st.diferencial || []).length || (mentionsDrugs && !(st.farmacos || []).length)) {
       s.note(2, "la estructura llegó incompleta, se pide de nuevo");
       try {
-        const r1b = await client.chat({ system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 4000, avoid: r1.model,
+        const r1b = await client.chat({ accept: structOk, system: P.CORE + "\n\n" + P.CASE_STRUCTURE, json: true, maxTokens: 4000, avoid: r1.model,
           user: "CASO:\n" + di.text + (calcs ? "\n\n" + calcs : "") + (memo ? "\n\n" + memo : "") }, wait(2));
         const st2 = parseJSONLoose(r1b.content);
         if ((st2.diferencial || []).length >= (st?.diferencial || []).length) st = st2;
       } catch { /* se queda con lo que haya */ }
     }
     st = st || { resumen: di.text.slice(0, 1200), diferencial: [], bisagras: [], residuo: [], busquedas: [], preguntas: [] };
+    // Respaldo por código: si la IA no listó los fármacos, se extraen del texto para no perder fichas e interacciones.
+    if (!(st.farmacos || []).length) { const df = drugsFromText(di.text); if (df.length) { st.farmacos = df; s.note(2, `${plural(df.length, "fármaco", "fármacos")} tomados del texto por la página`); } }
     const pendientes = (st.bisagras || []).filter(b => /PEND|INOBT/i.test(b.estado || ""));
     s.done(2, `${plural((st.diferencial || []).length, "hipótesis", "hipótesis")}, ${plural(pendientes.length, "dato pendiente", "datos pendientes")}`);
 
@@ -763,7 +766,7 @@ function populationFilter(ev, text) {
   const adult = !(age < 18) && !/\b(niñ[oa]|lactante|neonat|pedi[aá]tric|adolescente)/i.test(text);
   const bad = a => { const t = (a.title || "").toLowerCase();
     return (!pregnant && /gestational|pregnan|pregnancy|obstetric|preeclampsia|postpartum/.test(t)) || (adult && /\b(children|child|pediatric|paediatric|infant|neonat|adolescent)/.test(t))
-      || /\b(mice|mouse|murine|rats?|rodent|in vitro|zebrafish|porcine|canine)\b/.test(t); }; // estudios en animales o in vitro
+      || /\b(mice|mouse|murine|rats?|rodent|in vitro|zebrafish|porcine|canine|dogs?|cats?|feline|equine|horses?|bovine|cattle|sheep|pigs?|veterinar\w*)\b/.test(t); }; // estudios en animales o in vitro
   const out = ev.articles.filter(bad);
   if (!out.length) return ev;
   return { ...ev, articles: ev.articles.filter(a => !bad(a)), offTopic: [...(ev.offTopic || []), ...out] };

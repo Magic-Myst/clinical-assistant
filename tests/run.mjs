@@ -5,6 +5,7 @@ import { createClient, createMemory } from "../js/ai.js";
 import { isPatientClaim, calibrationCheck } from "../js/verify.js";
 import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
+import { drugsFromText } from "../js/dict.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor } from "../js/sources.js";
@@ -509,6 +510,22 @@ await t("Memoria: caduca a las 24 h y se puede borrar", async () => {
   mem.set("ac-ia:a", { content: "x" }); assert.equal(mem.get("ac-ia:a").content, "x");
   st.setItem("ac-ia:b", JSON.stringify({ t: Date.now() - 25 * 3600e3, d: { content: "viejo" } })); assert.equal(mem.get("ac-ia:b"), null);
   mem.clear(); assert.equal(mem.count(), 0);
+});
+
+console.log("Versión 3.3");
+await t("Fármacos por código: los del caso real salen con su genérico en inglés", () => {
+  const caso = "Mujer de 63 años. Tratamiento: metformina 850 mg c/12 h, glimepirida 4 mg/día, atorvastatina 20 mg/día, omeprazol 20 mg/día, losartán 50 mg/día.";
+  const g = drugsFromText(caso).map(d => d.generico_en);
+  for (const x of ["metformin", "glimepiride", "atorvastatin", "omeprazole", "losartan"]) assert.ok(g.includes(x), g.join());
+  assert.equal(drugsFromText("Glucosa 342 mg/dL, creatinina 0.9 mg/dL").length, 0); // valores de laboratorio no son fármacos
+});
+await t("Memoria: no guarda JSON mal formado ni una estructura incompleta", async () => {
+  let n = 0; globalThis.fetch = async () => { n++; return new Response(JSON.stringify({ content: n === 1 ? "{roto" : n === 2 ? '{"diferencial": []}' : '{"diferencial": [1]}' }), { status: 200 }); };
+  const c = createClient(() => ({ WORKER_URL: "https://w.dev", ACCESS_CODE: "x" }), createMemory(fakeStore()));
+  const ok = x => JSON.parse(x).diferencial.length > 0;
+  await c.chat({ system: "s", user: "u", json: true, accept: ok }); await c.chat({ system: "s", user: "u", json: true, accept: ok });
+  const r = await c.chat({ system: "s", user: "u", json: true, accept: ok }); const again = await c.chat({ system: "s", user: "u", json: true, accept: ok });
+  assert.equal(n, 3); assert.ok(again.fromCache); assert.equal(again.content, r.content);
 });
 
 console.log("Sintaxis");

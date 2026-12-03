@@ -62,6 +62,12 @@ const DRUGS = {
   "acido bempedoico": "bempedoic acid", fenofibrato: "fenofibrate", "omega 3": "omega-3 fatty acids",
   espironolactona: "spironolactone", finerenona: "finerenone", furosemida: "furosemide", clortalidona: "chlorthalidone",
   hidroclorotiazida: "hydrochlorothiazide", amlodipino: "amlodipine", "sacubitrilo/valsartan": "sacubitril valsartan",
+  glimepirida: "glimepiride", atorvastatina: "atorvastatin", rosuvastatina: "rosuvastatin", simvastatina: "simvastatin", pravastatina: "pravastatin",
+  omeprazol: "omeprazole", pantoprazol: "pantoprazole", esomeprazol: "esomeprazole", losartan: "losartan", telmisartan: "telmisartan", valsartan: "valsartan",
+  enalapril: "enalapril", captopril: "captopril", metoprolol: "metoprolol", carvedilol: "carvedilol", bisoprolol: "bisoprolol", clopidogrel: "clopidogrel",
+  apixaban: "apixaban", rivaroxaban: "rivaroxaban", dapagliflozina: "dapagliflozin", empagliflozina: "empagliflozin", sitagliptina: "sitagliptin",
+  linagliptina: "linagliptin", semaglutida: "semaglutide", dulaglutida: "dulaglutide", liraglutida: "liraglutide", pioglitazona: "pioglitazone",
+  glargina: "insulin glargine", prednisona: "prednisone", paracetamol: "acetaminophen", ibuprofeno: "ibuprofen", naproxeno: "naproxen", tramadol: "tramadol",
 };
 
 const STOP = new Set(("de del la las el los y o en con sin para por que se su sus al un una unos unas sobre entre mas " +
@@ -73,7 +79,7 @@ const strip = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 function drugGuess(w) {
   if (DRUGS[w]) return DRUGS[w];
   if (w.length < 7) return null;
-  const rules = [[/gliflozina$/, "gliflozin"], [/gliptina$/, "gliptin"], [/statina$/, "statin"], [/glutida$/, "glutide"],
+  const rules = [[/azol$/, "azole"], [/ipino$/, "ipine"], [/gliflozina$/, "gliflozin"], [/gliptina$/, "gliptin"], [/statina$/, "statin"], [/glutida$/, "glutide"],
     [/patida$/, "patide"], [/sartan$/, "sartan"], [/prilo?$/, "pril"], [/olol$/, "olol"], [/ona$/, "one"], [/ida$/, "ide"],
     [/ina$/, "ine"], [/ab$/, "ab"]];
   for (const [re, rep] of rules) if (re.test(w)) return w.replace(re, rep);
@@ -108,4 +114,20 @@ export function translateQuery(text) {
 export function looksSpanish(text) {
   const t = strip(text);
   return /[ñáéíóú¿¡]/i.test(text) || /\b(de|del|la|los|las|en|con|para|tratamiento|pacientes|sindrome|diabetes tipo)\b/.test(t);
+}
+
+// Fármacos escritos en el caso, por código (respaldo si la IA no los listó): "metformina 850 mg", "glimepirida 4 mg/día".
+export function drugsFromText(text) {
+  const out = new Map();
+  const t = String(text || "");
+  const re = /([A-Za-zÁÉÍÓÚáéíóúñÑ]{5,})(?:\s+(?:de|en))?\s+(\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|g|ui|u)\b(?!\s*\/\s*(?:dl|l|ml)\b)[^,;.\n]{0,25})/gi; // mg/dL o mg/L son laboratorio, no dosis
+  let m;
+  while ((m = re.exec(t))) {
+    const w = strip(m[1]); const en = drugGuess(w);
+    if (en && !out.has(en)) out.set(en, { nombre: m[1], generico_en: en, dosis: m[2].trim() });
+  }
+  for (const [es, en] of Object.entries(DRUGS)) {
+    if (!out.has(en) && !/estatinas?|sulfonilureas|tiazolidinedionas|vitamina|omega 3/.test(es) && new RegExp(`\\b${es}\\b`, "i").test(strip(t))) out.set(en, { nombre: es, generico_en: en, dosis: "no indicada" });
+  }
+  return [...out.values()].slice(0, 10);
 }
