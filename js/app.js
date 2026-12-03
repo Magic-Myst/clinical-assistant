@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.0";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.0";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.0";
-import * as P from "./prompts.js?v=3.0";
-import { deidentify } from "./deid.js?v=3.0";
-import { translateQuery, looksSpanish } from "./dict.js?v=3.0";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.0";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.0";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.0";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.0";
-import { shrinkImage } from "./images.js?v=3.0";
-export const APP_VERSION = "3.0";
+import { loadSettings, saveSettings } from "./config.js?v=3.1";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.1";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.1";
+import * as P from "./prompts.js?v=3.1";
+import { deidentify } from "./deid.js?v=3.1";
+import { translateQuery, looksSpanish } from "./dict.js?v=3.1";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.1";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.1";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.1";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.1";
+import { shrinkImage } from "./images.js?v=3.1";
+export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -525,7 +525,7 @@ $("caso-btn").onclick = async () => {
   if (!$("caso-privacidad").checked) return say("Marque la casilla de privacidad para continuar.");
   if (!settings.ACCESS_CODE) { $("activar").hidden = false; $("activar-codigo").focus(); return say("Primero active la inteligencia artificial en el recuadro de arriba. Mientras tanto puede usar Buscar evidencia y Calculadoras."); }
 
-  const btn = $("caso-btn"); busy(btn, true, "Analizando…");
+  const btn = $("caso-btn"); busy(btn, true, "Analizando…"); client.stats.calls = 0; client.stats.cached = 0;
   out.hidden = true; $("caso-seguimiento").hidden = true;
   const s = stepper($("caso-pasos"), ["Protegiendo la privacidad", "Leyendo las imágenes con dos modelos", "Estructurando el caso", "Buscando evidencia en PubMed",
     "Segunda ronda de búsqueda", "Investigación profunda, solo si el caso lo requiere", "Buscando ensayos clínicos", "Consultando fichas técnicas oficiales", "Calculando la prueba clave", "Voces independientes de la junta",
@@ -674,6 +674,7 @@ $("caso-btn").onclick = async () => {
       <dt>Criterio paliativo</dt><dd>${st.paliativo?.activado ? "activado: " + esc(st.paliativo.motivo || "") + ". Conviene plantear en paralelo el plan de confort." : "no activado" + (st.paliativo?.motivo ? ": " + esc(st.paliativo.motivo) : "")}</dd>
       <dt>Consejo de revisión</dt><dd>${councilLine(rv)}</dd>
       <dt>Citas</dt><dd>${an.gate.used.length} verificadas contra PubMed${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}</dd>
+      <dt>Consultas a la IA</dt><dd>${plural(client.stats.calls, "nueva", "nuevas")}${client.stats.cached ? `, ${plural(client.stats.cached, "reutilizada", "reutilizadas")} de un análisis idéntico de las últimas 24 h` : ""}</dd>
       <dt>Modelos</dt><dd>${esc(r2.model)} redactó${(r2.fallbacks || []).length ? ` (antes no respondieron: ${esc(r2.fallbacks.map(f => f.split(":")[0] + " " + (f.match(/: (\d{3})/) || [])[1]).join("; "))})` : ""}${iv.ok ? "; " + esc(iv.model) + " dio las voces independientes" : ""}${(rv.panel || []).filter(x => x.ok).length ? "; revisaron " + esc(rv.panel.filter(x => x.ok).map(x => x.model).join(", ")) : ""}</dd></dl>`;
     const ktHTML = kt.ok ? `<h2>Prueba clave, calculada por la página</h2>
       <p>${esc(kt.prueba)} para ${esc(kt.entidad)}. Probabilidad pre-prueba ${kt.pre}% (${esc(kt.base || "estimación del caso")}). Sensibilidad ${kt.sens}% y especificidad ${kt.esp}% según PMID <a class="cite" href="https://pubmed.ncbi.nlm.nih.gov/${kt.article.pmid}/" target="_blank" rel="noopener">${kt.article.pmid}</a>${kt.poblacion ? ", medidas en " + esc(kt.poblacion) : ""}.</p>
@@ -1156,6 +1157,8 @@ $("aj-copiar").onclick = async () => {
   catch { $("aj-enlace").select(); $("aj-copiar").textContent = "Selecciónelo y cópielo"; }
 };
 
+function memLine() { const n = client.memory.count(); $("mem-count").textContent = n ? `${plural(n, "respuesta guardada", "respuestas guardadas")}.` : "No hay respuestas guardadas."; }
+$("mem-clear").onclick = () => { client.memory.clear(); memLine(); };
 $("fb-export").onclick = () => {
   const data = JSON.stringify(fbLoad(), null, 2);
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
@@ -1164,6 +1167,7 @@ $("fb-export").onclick = () => {
 
 // ---------------- Inicio ----------------
 readMagicLink();
+try { memLine(); } catch { /* */ }
 selectTab(location.hash.slice(1) || "caso", false);
 fillSettings();
 updateFbCount();

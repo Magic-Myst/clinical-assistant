@@ -13,6 +13,9 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 3.1: memoria de respuestas
+- Una consulta idéntica a la IA (mismo paso, mismo texto del caso, mismas imágenes) reutiliza durante 24 h la respuesta ya obtenida. Repetir un análisis sin cambios no gasta consultas, y si un paso falló solo se vuelve a pedir ese paso. Cualquier cambio en el caso cambia la consulta y se pide de nuevo. La ficha dice cuántas consultas fueron nuevas y cuántas reutilizadas; en Ajustes se puede borrar la memoria.
+
 ### Novedades de la versión 3.0: veracidad y calibración
 - **Citas comprobadas contra su contenido:** antes del consejo, cada frase con PMID se compara con el artículo citado; si el artículo trata de otra cosa, la cita se retira y el acta lo dice.
 - **Calibración por código:** se detecta cuando las probabilidades del diagnóstico diferencial suman más de 100% o cuando una confianza "Alta" descansa solo en evidencia de bajo nivel.

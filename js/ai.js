@@ -3,7 +3,39 @@
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export function createClient(getSettings) {
+// ---------- Memoria de respuestas (ahorra consultas sin cambiar el razonamiento) ----------
+// Una consulta IDÉNTICA (mismo paso, mismas instrucciones, mismo texto, mismas imágenes, mismo modelo a evitar)
+// devuelve la misma respuesta guardada durante 24 h. Solo se guardan respuestas exitosas: si un paso falló,
+// al volver a analizar se repite únicamente ese paso. Cualquier cambio en el caso cambia la llave y se consulta de nuevo.
+const CACHE_PREFIX = "ac-ia:", CACHE_TTL = 24 * 3600e3, CACHE_MAX = 400;
+async function cacheKey(obj) {
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  const h = await crypto.subtle.digest("SHA-256", data);
+  return CACHE_PREFIX + [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+export function createMemory(store = (typeof localStorage !== "undefined" ? localStorage : null)) {
+  const ok = () => { try { return !!store; } catch { return false; } };
+  return {
+    get(k) { if (!ok()) return null; try { const v = JSON.parse(store.getItem(k)); if (v && Date.now() - v.t < CACHE_TTL) return v.d; store.removeItem(k); } catch { /* sin memoria */ } return null; },
+    set(k, d) {
+      if (!ok()) return;
+      const put = () => store.setItem(k, JSON.stringify({ t: Date.now(), d }));
+      try { put(); } catch { this.prune(CACHE_MAX / 2); try { put(); } catch { /* sin espacio: no se guarda */ } }
+      if (Math.random() < 0.05) this.prune(CACHE_MAX);
+    },
+    keys() { const out = []; try { for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k && k.startsWith(CACHE_PREFIX)) out.push(k); } } catch { /* */ } return out; },
+    prune(max) {
+      const items = this.keys().map(k => { try { return [k, JSON.parse(store.getItem(k)).t || 0]; } catch { return [k, 0]; } }).sort((a, b) => b[1] - a[1]);
+      for (const [k, t] of items.slice(max)) store.removeItem(k);
+      for (const [k, t] of items) if (Date.now() - t > CACHE_TTL) store.removeItem(k);
+    },
+    clear() { for (const k of this.keys()) store.removeItem(k); },
+    count() { return this.keys().length; },
+  };
+}
+
+export function createClient(getSettings, memory = createMemory()) {
+  const stats = { calls: 0, cached: 0 };
   const base = () => (getSettings().WORKER_URL || "").replace(/\/+$/, "");
   const headers = () => ({ "Content-Type": "application/json", "X-Access-Code": getSettings().ACCESS_CODE || "" });
 
@@ -43,6 +75,10 @@ export function createClient(getSettings) {
     const messages = [{ role: "system", content: system }, { role: "user", content: userContent }];
     if (partial) messages.push({ role: "assistant", content: partial },
       { role: "user", content: "Tu respuesta se cortó. Continúa EXACTAMENTE desde donde quedó, sin repetir nada de lo anterior y sin encabezado introductorio. Termina todas las secciones que falten." });
+    const key = getSettings().NO_CACHE ? null : await cacheKey({ v: 1, task, system, user, partial, json, maxTokens, avoid, images });
+    const hit = key && memory.get(key);
+    if (hit) { stats.cached++; return { ...hit, fromCache: true }; }
+    stats.calls++;
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await timed(`${base()}/api/chat`, {
         method: "POST", headers: headers(),
@@ -50,7 +86,7 @@ export function createClient(getSettings) {
       }, 240000); // los modelos que razonan pueden tardar
       if (r.status === 401) throw Object.assign(new Error("El código de acceso no es válido. Abra de nuevo su enlace personal."), { code: 401 });
       const data = await r.json().catch(() => ({}));
-      if (r.ok && data.content) return data;
+      if (r.ok && data.content) { if (key) memory.set(key, { content: data.content, model: data.model, provider: data.provider, finish_reason: data.finish_reason, task: data.task }); return data; }
       if (r.status === 429 && attempt < 2) {
         const secs = Math.min(65, Math.max(5, Math.ceil(+data.retry_after || 20)));
         for (let s = secs; s > 0; s--) { onWait(s); await sleep(1000); }
@@ -85,7 +121,7 @@ export function createClient(getSettings) {
     } catch { return { ok: false, reason: "sin-conexion" }; }
   }
 
-  return { getText, chat, complete, health, hasAI: () => !!base() };
+  return { stats, memory, getText, chat, complete, health, hasAI: () => !!base() };
 }
 
 // Extrae un objeto JSON aunque el modelo lo envuelva en texto o en ```json.

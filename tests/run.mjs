@@ -1,6 +1,7 @@
 // Pruebas de la lógica (sin navegador). Uso: node tests/run.mjs
 // Requiere: npm i @xmldom/xmldom (solo para probar el lector de PubMed)
 import assert from "node:assert/strict";
+import { createClient, createMemory } from "../js/ai.js";
 import { isPatientClaim, calibrationCheck } from "../js/verify.js";
 import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
@@ -484,6 +485,30 @@ await t("HPO: no acepta 'leucocitaria' ni 'durante infecciones' para hallazgos s
   const src = createSources({ parseXML: null, getText: async url => { const q = decodeURIComponent(url.match(/terms=([^&]+)/)[1]); return JSON.stringify(resp[q] || [0, [], null, []]); } });
   const a = await src.toHPO("elevated alkaline phosphatase"); assert.equal(a.id, "HP:0003155");
   assert.equal(await src.toHPO("elevated transaminases"), null);
+});
+
+console.log("Memoria de respuestas");
+function fakeStore() { const m = new Map(); return { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), key: i => [...m.keys()][i], get length() { return m.size; } }; }
+await t("Una consulta idéntica se reutiliza; un caso distinto se consulta de nuevo", async () => {
+  let n = 0; globalThis.fetch = async () => { n++; return new Response(JSON.stringify({ content: "resp " + n, model: "m" }), { status: 200 }); };
+  const c = createClient(() => ({ WORKER_URL: "https://w.dev", ACCESS_CODE: "x" }), createMemory(fakeStore()));
+  const a = await c.chat({ system: "s", user: "caso A" }); const b = await c.chat({ system: "s", user: "caso A" });
+  assert.equal(a.content, "resp 1"); assert.equal(b.content, "resp 1"); assert.ok(b.fromCache); assert.equal(n, 1);
+  const d = await c.chat({ system: "s", user: "caso A con un dato más" }); assert.equal(d.content, "resp 2"); assert.equal(n, 2);
+  const e = await c.chat({ system: "s", user: "caso A", avoid: "m" }); assert.equal(e.content, "resp 3"); // otro modelo a evitar = otra consulta
+  assert.deepEqual([c.stats.calls, c.stats.cached], [3, 1]);
+});
+await t("Las respuestas fallidas no se guardan: al repetir, solo se vuelve a pedir lo que falló", async () => {
+  let n = 0; globalThis.fetch = async () => { n++; return n === 1 ? new Response(JSON.stringify({ error: "x" }), { status: 502 }) : new Response(JSON.stringify({ content: "ok" }), { status: 200 }); };
+  const c = createClient(() => ({ WORKER_URL: "https://w.dev", ACCESS_CODE: "x" }), createMemory(fakeStore()));
+  await assert.rejects(c.chat({ system: "s", user: "u" })); const r = await c.chat({ system: "s", user: "u" });
+  assert.equal(r.content, "ok"); assert.ok(!r.fromCache);
+});
+await t("Memoria: caduca a las 24 h y se puede borrar", async () => {
+  const st = fakeStore(); const mem = createMemory(st);
+  mem.set("ac-ia:a", { content: "x" }); assert.equal(mem.get("ac-ia:a").content, "x");
+  st.setItem("ac-ia:b", JSON.stringify({ t: Date.now() - 25 * 3600e3, d: { content: "viejo" } })); assert.equal(mem.get("ac-ia:b"), null);
+  mem.clear(); assert.equal(mem.count(), 0);
 });
 
 console.log("Sintaxis");
