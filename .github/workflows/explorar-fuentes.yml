@@ -7,21 +7,38 @@ jobs:
       - name: Explorar
         run: |
           set +e
-          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
-          get() { curl -sL -A "$UA" -m 180 --compressed -H "Accept-Language: es-MX,es" -c cj -b cj -o "$1" "$2"; echo "== $2 -> $? $(wc -c < $1) bytes"; }
-          get brsdm.html "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/"
-          sed -e 's/<script[^>]*>[^<]*<\/script>//g' brsdm.html | grep -oiE '<(form|input|select|option|a|script|button|iframe)[^>]*>' | head -60
-          grep -oiE '(url|ajax|fetch|\.ashx|\.asmx|api/)[^"'"'"' ]{0,120}' brsdm.html | head -30
-          get reg.html "https://registros.cofepris.gob.mx/"; head -c 3000 reg.html; echo; grep -oiE '(src|href)="[^"]+"' reg.html | head -30
-          get base.html "https://sidof.segob.gob.mx/notas/docFuente/5755957"
+          pip install -q requests beautifulsoup4 >/dev/null
+          curl -sL -m 60 "https://sidof.segob.gob.mx/notas/docFuente/5755957"; echo
           python3 - <<'PY'
-          import re,html
-          s=open("base.html",encoding="utf-8",errors="ignore").read()
-          t=html.unescape(re.sub(r"\s+"," ",re.sub(r"<[^>]+>"," ",s)))
-          print("BASE texto:", len(t), "tablas:", s.count("<table"))
-          print(t[:1500])
-          for k in ["METFORMINA","EMPAGLIFLOZINA","SEMAGLUTIDA","Grupo N","Riesgo en el Embarazo","Generalidades"]:
-            print(k, t.count(k))
-          i=t.find("METFORMINA"); print(t[i-200:i+3000])
+          import requests, re
+          from bs4 import BeautifulSoup
+          S=requests.Session(); S.headers["User-Agent"]="Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131"
+          B="https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/"
+          r=S.get(B,timeout=60); soup=BeautifulSoup(r.text,"html.parser")
+          for o in soup.select("select option"): print("OPT", o.get("value"), o.text.strip())
+          body=soup.find("form"); txt=re.sub(r"\s+"," ",body.get_text(" "))[:1500]; print("TEXTO:", txt)
+          def fields(s): return {i.get("name"):i.get("value","") for i in s.select("input[name]")}
+          for v in [o.get("value") for o in soup.select("select option")][1:4]:
+            f=fields(soup); f["ctl00$ContentPlaceHolder1$DropDownList1"]=v; f["__EVENTTARGET"]="ctl00$ContentPlaceHolder1$DropDownList1"
+            r2=S.post(B,data=f,timeout=60); s2=BeautifulSoup(r2.text,"html.parser")
+            print("\n=== OPCION",v, r2.status_code, len(r2.text))
+            for i in s2.select("input,select,textarea"):
+              if i.get("type")!="hidden": print("  CAMPO", i.name, i.get("name"), i.get("type"), i.get("id"), i.get("placeholder"), (i.get("value") or "")[:40])
+            print("  TEXTO:", re.sub(r"\s+"," ",s2.find("form").get_text(" "))[:900])
+          # búsqueda de prueba con la primera opción que tenga caja de texto
+          f=fields(soup); v=[o.get("value") for o in soup.select("select option")][1]
+          f["ctl00$ContentPlaceHolder1$DropDownList1"]=v; f["__EVENTTARGET"]="ctl00$ContentPlaceHolder1$DropDownList1"
+          s2=BeautifulSoup(S.post(B,data=f,timeout=60).text,"html.parser")
+          f2=fields(s2); tb=[i.get("name") for i in s2.select("input[type=text]")]; bt=[i.get("name") for i in s2.select("input[type=submit]")]
+          print("\nTB",tb,"BT",bt)
+          if tb:
+            f2[tb[0]]="metformina"; f2["ctl00$ContentPlaceHolder1$DropDownList1"]=v
+            if bt: f2[bt[0]]=[i.get("value") for i in s2.select("input[type=submit]")][0]
+            f2["__EVENTTARGET"]=""
+            r3=S.post(B,data=f2,timeout=90); s3=BeautifulSoup(r3.text,"html.parser")
+            print("RESULTADO", r3.status_code, len(r3.text))
+            t=s3.find("table",id=re.compile("Grid|grid|gv")) or (s3.find_all("table") or [None])[-1]
+            if t:
+              for tr in t.find_all("tr")[:8]: print("  FILA", [re.sub(r"\s+"," ",td.get_text(" ")).strip()[:60] for td in tr.find_all(["td","th"])])
+            print("  TEXTO:", re.sub(r"\s+"," ",s3.find("form").get_text(" "))[:2500])
           PY
-          get list.html "https://sidof.segob.gob.mx/busqueda?texto=Compendio%20Nacional%20de%20Insumos"; head -c 500 list.html; echo
