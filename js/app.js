@@ -1,15 +1,15 @@
-import { loadSettings, saveSettings } from "./config.js?v=2.9";
-import { createClient, parseJSONLoose } from "./ai.js?v=2.9";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=2.9";
-import * as P from "./prompts.js?v=2.9";
-import { deidentify } from "./deid.js?v=2.9";
-import { translateQuery, looksSpanish } from "./dict.js?v=2.9";
-import { citationGate, renderMarkdown } from "./markdown.js?v=2.9";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=2.9";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=2.9";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=2.9";
-import { shrinkImage } from "./images.js?v=2.9";
-export const APP_VERSION = "2.9";
+import { loadSettings, saveSettings } from "./config.js?v=3.0";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.0";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.0";
+import * as P from "./prompts.js?v=3.0";
+import { deidentify } from "./deid.js?v=3.0";
+import { translateQuery, looksSpanish } from "./dict.js?v=3.0";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.0";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.0";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.0";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.0";
+import { shrinkImage } from "./images.js?v=3.0";
+export const APP_VERSION = "3.0";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -158,7 +158,8 @@ document.addEventListener("click", async e => {
 const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrecto: "Término médico mal usado", contradice_calculo: "Contradice un cálculo verificado",
   urgencia_sin_criterio: "Urgencia sin criterios", recomendacion_debil: "Recomendación sin respaldo suficiente", nivel_inflado: "Nivel de evidencia inflado",
   descartado_sin_dato: "Descartado sin dato del caso", contradice_contexto: "Contradice la situación del paciente",
-  dosis_sin_verificar: "Dosis o umbral sin verificar", cita_desviada: "La cita no dice eso", frase_no_textual: "Frase que no está en el resumen" };
+  dosis_sin_verificar: "Dosis o umbral sin verificar", cita_desviada: "La cita no dice eso", frase_no_textual: "Frase que no está en el resumen",
+  calibracion: "Confianza mal calibrada" };
 
 // Consejo de revisores (fase P7 del skill, ampliada): tres modelos de familias distintas al redactor
 // revisan por separado con la misma lista, sin verse entre sí. La página agrupa lo que señalan:
@@ -173,7 +174,40 @@ function setCouncil(tasks) {
   const t = Object.keys(tasks || {}).filter(k => (k === "verify" || /^council_/.test(k)) && (tasks[k] || []).length).sort();
   if (t.length) COUNCIL = t.map((k, i) => [k, `Revisor ${i + 1}`]);
 }
+// Cada frase con PMID se compara con el artículo citado; las citas que no sustentan lo dicho se retiran ANTES del consejo.
+async function citeCheck(content, articles, onWait) {
+  const byId = new Map((articles || []).map(a => [String(a.pmid), a]));
+  const pairs = [];
+  for (const line of content.split("\n")) {
+    if (!/PMID/i.test(line)) continue;
+    const ids = [...line.matchAll(/PMID\s*:?\s*([\d,\s]+)/gi)].flatMap(m => m[1].split(/[,\s]+/)).filter(id => byId.has(id));
+    for (const id of new Set(ids)) if (pairs.length < 14) pairs.push({ line, id });
+  }
+  if (!pairs.length) return { text: content, removed: [] };
+  let res = [];
+  try {
+    const list = pairs.map((p, i) => { const a = byId.get(p.id); return `${i + 1}. FRASE: «${p.line.replace(/\s+/g, " ").trim().slice(0, 400)}»\n   ARTÍCULO PMID ${p.id}: ${a.title}. ${String(a.abstract || a.snippet || "").slice(0, 500)}`; }).join("\n");
+    const r = await client.chat({ task: "verify", system: P.CITE_CHECK, json: true, maxTokens: 1500, user: list }, onWait);
+    res = parseJSONLoose(r.content).resultados || [];
+  } catch { return { text: content, removed: [] }; }
+  let text = content; const removed = [];
+  for (const x of res) {
+    const p = pairs[(+x.n || 0) - 1]; if (!p || x.sustenta !== false) continue;
+    const lines = text.split("\n"); const k = lines.findIndex(l => l === p.line || (l.includes(p.id) && findLoose(l, p.line.slice(0, 60)) !== -1));
+    if (k === -1) continue;
+    let l = lines[k];
+    l = l.replace(new RegExp(`(PMID\\s*:?\\s*)?${p.id}\\b\\s*,?\\s*`, "g"), (m, pre) => pre && /PMID/i.test(pre) ? "PMID " : "")
+      .replace(/PMID\s*:?\s*(?=[)\]]|,|;|$)/gi, "").replace(/\(\s*[,;]?\s*\)|\[\s*[,;]?\s*\]/g, "").replace(/,\s*([)\]])/g, "$1").replace(/\s{2,}/g, " ");
+    lines[k] = l; text = lines.join("\n");
+    p.line = l; pairs.forEach(q => { if (q !== p && q.line === lines[k]) q.line = l; });
+    removed.push({ id: p.id, title: byId.get(p.id).title, motivo: x.motivo || "" });
+  }
+  return { text, removed };
+}
+
 async function reviewAnalysis(content, ctx, onWait) {
+  const cc = await citeCheck(content, ctx.articles, onWait);
+  content = cc.text;
   const issues = codeChecks(content, { ...ctx, caseText: [ctx.caseText, ctx.calcs, ctx.memoText].filter(Boolean).join("\n") });
   const user = `CASO ORIGINAL:\n${ctx.caseText}\n\n${ctx.calcs || "CÁLCULOS VERIFICADOS: ninguno"}\n\n${ctx.memoText || "MEMO DE IMAGEN: no hay"}\n\n${P.evidenceBlock(ctx.articles || [])}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}» (${i.explicacion})`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
@@ -237,20 +271,21 @@ async function reviewAnalysis(content, ctx, onWait) {
   const accepted = replica.filter(r => r.decision === "acepto");
   const fx = applyFixes(content, [...toApply, ...accepted.map(r => ({ ...r, porReplica: true }))]);
   const answered = new Set(replica.map(r => r.cita));
-  return { text: fx.text, applied: fx.applied.filter(a => !a.porReplica), replica, pending: [...pending.filter(p => !answered.has(p.cita)), ...fx.notFound],
+  return { text: fx.text, citesRemoved: cc.removed, applied: fx.applied.filter(a => !a.porReplica), replica, pending: [...pending.filter(p => !answered.has(p.cita)), ...fx.notFound],
     single: single.filter(x => !answered.has(x.cita)), panel, verifier: voters[0] || null,
     verifierError: voters.length ? "" : (panel[0]?.error || "sin respuesta") };
 }
 
 const councilLine = rv => { const v = (rv.panel || []).filter(x => x.ok).length;
-  return v ? `${plural(v, "revisor", "revisores")} de otras familias; ${plural(rv.applied.length, "corrección por consenso", "correcciones por consenso")}, ${(rv.replica || []).length ? plural(rv.replica.filter(r => r.decision === "acepto").length, "aceptada en réplica", "aceptadas en réplica") + ", " : ""}${plural((rv.single || []).length, "observación de una sola voz", "observaciones de una sola voz")}, ${plural(rv.pending.length, "punto por verificar", "puntos por verificar")}` : "solo comprobaciones de la página"; };
+  return v ? `${plural(v, "revisor", "revisores")} de otras familias; ${plural(rv.applied.length, "corrección por consenso", "correcciones por consenso")}, ${(rv.citesRemoved || []).length ? plural(rv.citesRemoved.length, "cita retirada", "citas retiradas") + ", " : ""}${(rv.replica || []).length ? plural(rv.replica.filter(r => r.decision === "acepto").length, "aceptada en réplica", "aceptadas en réplica") + ", " : ""}${plural((rv.single || []).length, "observación de una sola voz", "observaciones de una sola voz")}, ${plural(rv.pending.length, "punto por verificar", "puntos por verificar")}` : "solo comprobaciones de la página"; };
 function reviewHTML(rv) {
   const voters = (rv.panel || []).filter(x => x.ok);
   let h = `<section class="review" aria-labelledby="rev-h"><h2 id="rev-h">Acta del consejo de revisión</h2>`;
   h += `<ul class="panel-list">${(rv.panel || []).map(p => `<li>${esc(p.label)}: ${p.ok ? esc(p.model) + `, ${plural(p.probs.length, "observación", "observaciones")}` : p.self ? `es el mismo modelo que redactó (${esc(p.model)}); no revisa su propio texto` : p.dup ? `mismo modelo que otro revisor (${esc(p.model)}); no vota dos veces` : "no disponible (" + esc(p.error) + ")"}</li>`).join("")}<li>Página: citas, cifras, cálculos, niveles y frases comprobados por código</li></ul>`;
   if (voters.length <= 1) h += `<p class="hint">Solo ${voters.length ? "un revisor respondió" : "la página revisó"}; sin consejo completo, las correcciones no tienen confirmación cruzada.</p>`;
-  if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length && !(rv.replica || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
+  if (!rv.applied.length && !rv.pending.length && !(rv.single || []).length && !(rv.replica || []).length && !(rv.citesRemoved || []).length) return h + `<p class="ok-line">Ningún revisor encontró datos inventados, términos mal usados, cifras sin respaldo ni contradicciones.</p></section>`;
   const why = a => a.code ? "detectado por la página" + (a.votos ? ` y ${plural(a.votos, "revisor", "revisores")}` : "") : `${a.votos} de ${voters.length} revisores coinciden`;
+  if ((rv.citesRemoved || []).length) h += `<h3>Citas retiradas</h3><p class="hint">Se comparó cada frase con el artículo que cita; estos artículos no sustentaban lo que se les atribuía y se quitaron del texto.</p><ul>${rv.citesRemoved.map(c => `<li>PMID ${esc(c.id)}, «${esc(c.title)}»: ${esc(c.motivo)}</li>`).join("")}</ul>`;
   if ((rv.replica || []).length) h += `<h3>Réplica de la junta</h3><p class="hint">Observaciones de una sola voz que la junta (${esc(rv.replica[0].model)}) respondió. Lo aceptado ya está corregido en el análisis; lo rechazado queda con ambos argumentos para que usted decida.</p>` + rv.replica.map(r => `<div class="item"><p class="tipo">${esc(TIPOS[r.tipo] || r.tipo)}, señalado por ${esc(r.by || "la página")}: ${r.decision === "acepto" ? "<strong>aceptado</strong>" : "<strong>rechazado</strong>"}</p><p>«${esc(r.cita)}»</p><p class="hint">Revisor: ${esc(r.explicacion || "")}</p><p class="hint">Junta: ${esc(r.motivo)}</p>${r.decision === "acepto" ? `<p>${r.reemplazo ? "Ahora dice: «" + esc(r.reemplazo) + "»" : "Se eliminó."}</p>` : ""}</div>`).join("");
   if (rv.applied.length) h += `<h3>Corregido por consenso</h3>` + rv.applied.map(a => `<div class="item"><p class="tipo">${esc(TIPOS[a.tipo] || a.tipo)}, ${why(a)}</p><p>Decía: «${esc(a.cita)}»</p><p>${a.reemplazo ? "Ahora dice: «" + esc(a.reemplazo) + "»" : "Se eliminó."}</p>${a.explicacion ? `<p class="hint">${esc(a.explicacion)}</p>` : ""}</div>`).join("");
   if ((rv.single || []).length) h += `<h3>Una sola voz: decida usted</h3><p class="hint">Solo un revisor lo señaló; no se cambió el texto.</p>` + rv.single.map(p => `<div class="item"><p class="tipo">${esc(TIPOS[p.tipo] || p.tipo)}, señalado por ${esc(p.by || "un revisor")}</p><p>«${esc(p.cita)}»</p>${p.explicacion ? `<p class="hint">${esc(p.explicacion)}</p>` : ""}${p.reemplazo ? `<p class="hint">Propuesta: «${esc(p.reemplazo)}»</p>` : ""}</div>`).join("");

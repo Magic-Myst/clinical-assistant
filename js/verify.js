@@ -52,8 +52,38 @@ export function codeChecks(analysis, { caseText = "", articles = [] } = {}) {
       }
     }
   }
+  issues.push(...calibrationCheck(analysis, tiers));
   return issues;
 }
+
+// Calibración (regla CALIBRATE del skill): en el diferencial, hipótesis que compiten no pueden sumar más de 100%,
+// y una confianza "Alta" no puede descansar solo en evidencia N2/N3.
+export function calibrationCheck(analysis, tiers = new Map()) {
+  const issues = [];
+  const m = analysis.match(/^#{1,3}\s*3\b[^\n]*\n([\s\S]*?)(?=^#{1,3}\s*\d|$(?![\s\S]))/m);
+  const sec = m ? m[1] : "";
+  const rows = sec.split("\n").filter(l => (l.match(/\|/g) || []).length >= 3 && !/^\s*\|?\s*-{2,}/.test(l));
+  const lows = [];
+  for (const r of rows) {
+    const pm = r.match(/(?:≥|>=|>)\s*(\d{1,3})\s*%|(\d{1,3})\s*[-‐‑–—]\s*\d{1,3}\s*%/);
+    if (pm) lows.push({ low: +(pm[1] || pm[2]), cita: pm[0], row: r });
+    // "Alta" sostenida solo por evidencia de bajo nivel
+    if (/\bAlta\b/i.test(r)) {
+      const ids = [...r.matchAll(/(?:PMID\s*:?\s*)?\b(\d{7,9})\b/g)].map(x => x[1]).filter(id => tiers.has(id));
+      const strong = ids.some(id => /N0|N1/.test(tiers.get(id))) || /\bN0\b|\bN1\b/.test(r) && !ids.length;
+      if (!strong && (ids.length || /\bN[23]\b/.test(r))) issues.push({ tipo: "calibracion", cita: (r.match(/Confianza[^|]*Alta[^|]*/i) || r.match(/\bAlta\b[^|]*/i))[0].trim().slice(0, 120),
+        explicacion: "Confianza alta apoyada solo en evidencia de bajo nivel (N2/N3): la confianza no puede superar la certeza de la evidencia.", reemplazo: "" });
+    }
+  }
+  const total = lows.reduce((t, x) => t + x.low, 0);
+  if (lows.length >= 2 && total > 105) {
+    const top = lows.sort((a, b) => b.low - a.low)[0];
+    issues.push({ tipo: "calibracion", cita: top.cita,
+      explicacion: `Las probabilidades mínimas del diagnóstico diferencial suman ${total}%: hipótesis que compiten no pueden pasar de 100% (salvo que se diga que coexisten).` });
+  }
+  return issues;
+}
+
 
 // fixes: [{cita, reemplazo, tipo, explicacion}] → aplica las que encuentra.
 export function applyFixes(text, fixes) {

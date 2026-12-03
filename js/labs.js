@@ -70,6 +70,7 @@ export function verifiedCalcs(text) {
   if (ok(L.hba1c)) out.push(`HbA1c ${L.hba1c}% ≈ glucosa promedio estimada ${Math.round(28.7 * L.hba1c - 46.7)} mg/dL.`);
   if (ok(L.k) && L.k < 3.3) out.push(`Potasio ${L.k} mEq/L (<3.3): no iniciar insulina hasta reponerlo.`);
   out.push(...trendLines(text));
+  out.push(...redFlagPatterns(text, L));
   return out;
 }
 
@@ -140,3 +141,18 @@ export function gradeAssess(a) {
   return { start, flags, final };
 }
 export const GRADE_SYM = { 4: "⊕⊕⊕⊕ alta", 3: "⊕⊕⊕○ moderada", 2: "⊕⊕○○ baja", 1: "⊕○○○ muy baja" };
+
+// Patrones de alarma descritos en la literatura, detectados por código (no por la IA).
+export function redFlagPatterns(text, L = extractLabs(text)) {
+  const out = [];
+  const t = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const weightLoss = /perdida (?:de )?(?:\d+(?:[.,]\d+)? ?kg|peso)|perdio \d+(?:[.,]\d+)? ?kg|bajo \d+(?:[.,]\d+)? ?kg|adelgaz|baja de peso/.test(t) && !/perdida de peso intencional|dieta para bajar/.test(t);
+  const a1c = extractTrends(text).find(x => /a1c/i.test(x.name));
+  const worsening = (a1c && a1c.delta >= 1) || /descontrol|descompensaci|empeor\w* (?:la |el )?(?:control|glucemi|diabetes)/.test(t);
+  const diabetes = /diabet|dm2|dm 2|hba1c|a1c/.test(t);
+  const newOnset = /diabetes (?:de )?(?:reciente|nueva|inicio reciente)|recien diagnosticad/.test(t);
+  if (diabetes && weightLoss && (worsening || newOnset) && (!Number.isFinite(L.age) || L.age >= 50)) {
+    out.push(`ALERTA de patrón: ${newOnset ? "diabetes de inicio reciente" : "diabetes que empeora sin causa clara"} con pérdida de peso${Number.isFinite(L.age) ? ` a los ${L.age} años` : ""}. Es una señal descrita de cáncer de páncreas (diabetes pancreatogénica): el diferencial debe incluirlo y el plan, considerar TC con protocolo de páncreas.`);
+  }
+  return out;
+}

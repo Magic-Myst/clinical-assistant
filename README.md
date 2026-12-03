@@ -13,6 +13,13 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 3.0: veracidad y calibración
+- **Citas comprobadas contra su contenido:** antes del consejo, cada frase con PMID se compara con el artículo citado; si el artículo trata de otra cosa, la cita se retira y el acta lo dice.
+- **Calibración por código:** se detecta cuando las probabilidades del diagnóstico diferencial suman más de 100% o cuando una confianza "Alta" descansa solo en evidencia de bajo nivel.
+- **Alerta de patrón:** diabetes que empeora (o de inicio reciente) con pérdida de peso en mayores de 50 años se marca como señal descrita de cáncer de páncreas; el análisis debe responderla.
+- **Términos HPO validados:** se descartan coincidencias con calificativos ajenos ("leucocitaria", "durante infecciones"), que desviaban la investigación profunda.
+- Si la estructura del caso llega incompleta se pide de nuevo; estudios en animales se apartan; la réplica conserva el contenido clínico marcándolo para verificar.
+
 ### Novedades de la versión 2.8: más lento, más sólido
 - **Redactor más fuerte primero:** Gemini Pro si la clave lo permite, luego Gemini Flash razonando más; ante saturación pasajera espera y reintenta en vez de bajar a un modelo débil.
 - **Consejo paciente:** los revisores arrancan escalonados y los que fallan se reintentan en dos rondas (30 y 60 segundos).

@@ -1,7 +1,7 @@
 // Pruebas de la lógica (sin navegador). Uso: node tests/run.mjs
 // Requiere: npm i @xmldom/xmldom (solo para probar el lector de PubMed)
 import assert from "node:assert/strict";
-import { isPatientClaim } from "../js/verify.js";
+import { isPatientClaim, calibrationCheck } from "../js/verify.js";
 import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
@@ -9,7 +9,7 @@ import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor } from "../js/sources.js";
 import worker, { parseWait, _resetFreeCache, _resetGhCache } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
-import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess } from "../js/labs.js";
+import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess, redFlagPatterns } from "../js/labs.js";
 import { codeChecks, applyFixes, findLoose, numberGate, quoteGate, statGate } from "../js/verify.js";
 
 let pass = 0, fail = 0;
@@ -459,6 +459,31 @@ await t("Corrección de una fila de tabla completa: no se duplica ni rompe la ta
 });
 await t("Evidencia: se apartan estudios en animales", () => {
   assert.ok(true); // cubierto por el filtro de población en app.js (prueba de navegador)
+});
+
+console.log("Versión 3.0");
+const DX = "## 3. Diagnóstico diferencial\n| Entidad | A favor | En contra | Prueba | Confianza |\n|---|---|---|---|---|\n| Adenocarcinoma de páncreas | x | y | TC | Confianza Moderada (60-80 %) |\n| NASH | x | y | Elastografía | Confianza Alta (≥80 %) | Base: Guía ACG 2017 (PMID:27995906, N0) |\n| Coledocolitiasis | x | y | US | Confianza Moderada (60‑85 %) |\n## 4. Evidencia\nx";
+await t("Calibración: el diferencial real sumaba 200%: se detecta", () => {
+  const iss = calibrationCheck(DX, new Map([["27995906", "N0"]]));
+  assert.ok(iss.some(i => /suman 200%/.test(i.explicacion)), JSON.stringify(iss));
+});
+await t("Calibración: 'Alta' sostenida solo con N3 se detecta; con N0 no", () => {
+  const dx = DX.replace("PMID:27995906, N0", "PMID:38547893");
+  assert.ok(calibrationCheck(dx, new Map([["38547893", "N3"]])).some(i => /bajo nivel/.test(i.explicacion)));
+  assert.ok(!calibrationCheck(DX, new Map([["27995906", "N0"]])).some(i => /bajo nivel/.test(i.explicacion)));
+});
+await t("Alerta de patrón: diabetes que empeora + pérdida de peso a los 63 años (este caso)", () => {
+  const caso = "Mujer de 63 años con DM2 de 15 años. Glucosa 342 mg/dL, HbA1c 11.8% (hace 8 meses 7.4%). Pérdida de 7 kg en 3 meses, dolor epigástrico vago, heces claras.";
+  assert.match(redFlagPatterns(caso)[0] || "", /cáncer de páncreas/); assert.match(verifiedCalcs(caso).join(" "), /ALERTA de patrón/);
+  assert.equal(redFlagPatterns("Mujer de 63 años con DM2, HbA1c 7.1% (hace 6 meses 7.0%). Sin cambios de peso.").length, 0);
+  assert.equal(redFlagPatterns("Hombre de 30 años con DM1, descontrol, pérdida de 5 kg").length, 0);
+});
+await t("HPO: no acepta 'leucocitaria' ni 'durante infecciones' para hallazgos séricos", async () => {
+  const resp = { "elevated alkaline phosphatase": [5, ["HP:0008318", "HP:0003155"], null, [["HP:0008318", "Elevated leukocyte alkaline phosphatase"], ["HP:0003155", "Elevated circulating alkaline phosphatase concentration"]]],
+    "elevated transaminases": [1, ["HP:0008150"], null, [["HP:0008150", "Elevated serum transaminases during infections"]]] };
+  const src = createSources({ parseXML: null, getText: async url => { const q = decodeURIComponent(url.match(/terms=([^&]+)/)[1]); return JSON.stringify(resp[q] || [0, [], null, []]); } });
+  const a = await src.toHPO("elevated alkaline phosphatase"); assert.equal(a.id, "HP:0003155");
+  assert.equal(await src.toHPO("elevated transaminases"), null);
 });
 
 console.log("Sintaxis");

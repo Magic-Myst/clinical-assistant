@@ -237,12 +237,23 @@ export function createSources({ getText, parseXML }) {
   }
 
   // ---------- Fenotipos: texto → HPO (NLM Clinical Tables) → enfermedades (Monarch) ----------
+  // Validado: entre 5 candidatos se elige el que comparte las palabras del hallazgo y no agrega calificativos ajenos
+  // ("leucocitaria", "durante infecciones", "neonatal"…). Si ninguno encaja, mejor sin término que con uno equivocado.
+  const QUALIFIERS = /leukocyte|infection|during|neonatal|infantile|congenital|fetal|urine|urinary|cerebrospinal|csf|maternal|paternal|transient|episodic|childhood|juvenile|prenatal/i;
+  const words = x => String(x).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !/^(level|levels|serum|increased|elevated|decreased|abnormal|concentration|circulating)$/.test(w));
   async function toHPO(term) {
     try {
-      const j = JSON.parse(await getText(`https://clinicaltables.nlm.nih.gov/api/hpo/v3/search?terms=${encodeURIComponent(term)}&maxList=1&df=id,name`, "hpo"));
-      const id = j?.[1]?.[0]; const disp = j?.[3]?.[0];
-      const name = Array.isArray(disp) ? (disp.find(x => x && !/^HP:\d+$/.test(x)) || disp[disp.length - 1]) : disp;
-      return id ? { term, id, name: String(name || id) } : null;
+      const j = JSON.parse(await getText(`https://clinicaltables.nlm.nih.gov/api/hpo/v3/search?terms=${encodeURIComponent(term)}&maxList=5&df=id,name`, "hpo"));
+      const ids = j?.[1] || [], disp = j?.[3] || [];
+      const q = words(term); let best = null;
+      ids.forEach((id, i) => {
+        const d = disp[i]; const name = String(Array.isArray(d) ? (d.find(x => x && !/^HP:\d+$/.test(x)) || d[d.length - 1]) : d || id);
+        const nw = words(name); const hit = q.filter(w => nw.some(n => n.startsWith(w.slice(0, 5)) || w.startsWith(n.slice(0, 5)))).length;
+        const extra = QUALIFIERS.test(name) && !QUALIFIERS.test(term);
+        const score = (q.length ? hit / q.length : 0) - (extra ? 1 : 0) - i * 0.01;
+        if (!best || score > best.score) best = { term, id, name, score };
+      });
+      return best && best.score >= 0.5 ? { term, id: best.id, name: best.name } : null;
     } catch { return null; }
   }
   async function monarchCandidates(hpoIds, limit = 10) {

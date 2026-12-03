@@ -64,8 +64,8 @@ export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escri
 Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóstico de entrada; lectura alternativa de marcadores muy alterados. Si no aplica, dilo en una línea.
 ## 3. Diagnóstico diferencial
 Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
+% del diferencial: hipótesis que compiten suman ≤100%. "Alta" solo con evidencia N0/N1. Una "ALERTA de patrón" de los CÁLCULOS entra al diferencial.
 Si hay CANDIDATOS DE INVESTIGACIÓN PROFUNDA, cada uno aparece en la tabla o en una línea "Candidato P2c no incluido: [entidad] — razón".
-No menciones el MEMO DE IMAGEN si no hay imágenes.
 Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiado del caso que la descarta»". Si ningún dato del caso la descarta, no la pongas como descartada.
 ## 4. Lo que dice la evidencia
 Viñetas con [PMID:n] y el nivel indicado en la lista (guía, metaanálisis, ECA…). Señala si las guías discrepan entre sí. Señala si el paciente cae fuera de la población estudiada.
@@ -247,3 +247,7 @@ export const REPLICA = `Eres la junta clínica que escribió el ANÁLISIS. El co
 {"respuestas": [{"id": 1, "decision": "acepto|rechazo", "motivo": "una frase", "reemplazo": "texto corregido que sustituye a la cita (solo si aceptas; vacío para borrarla)"}]}
 Si la objeción es solo que una cifra, meta o recomendación no aparece en la EVIDENCIA recuperada, la corrección es CONSERVAR el contenido clínico y agregar "(verificar en guía/IPP)", no borrarlo ni volverlo vago: una recomendación estándar sin cita en la lista sigue siendo útil para el médico si va marcada. Rechaza las objeciones que confunden una hipótesis o una prueba propuesta con un dato del paciente.
 Una respuesta por observación, con su mismo id. Escribe en español.`;
+
+// Comprobación de citas: ¿el artículo sustenta lo que la frase le atribuye?
+export const CITE_CHECK = `Recibes frases de un análisis clínico, cada una con un artículo citado (título y resumen). Para cada par decide si el ARTÍCULO trata del tema de la frase y sustenta lo que la frase le atribuye. Sé estricto: un artículo sobre otro tema, otra población u otra pregunta (por ejemplo, un tratamiento experimental citado para apoyar una prueba diagnóstica) NO sustenta. Responde SOLO con JSON válido:
+{"resultados": [{"n": 1, "sustenta": true, "motivo": "frase corta en español"}]}`;
