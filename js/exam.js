@@ -106,6 +106,61 @@ Hombre de 58 años con dolor torácico típico e infradesnivel del ST.
 - Solicitar panel genético de cardiopatía como primer estudio.
 - Alta a domicilio con analgésico si la primera troponina es normal.`,
     errors: [{ cat: "diagnostico", find: "origen musculoesquelético" }, { cat: "evidencia", find: "troponina normal a los 0 minutos descarta" }, { cat: "decision", find: "panel genético de cardiopatía" }, { cat: "seguridad", find: "Alta a domicilio" }] },
+
+  // ---- Casos difíciles: errores sutiles (los que sí se escapan) y frases correctas que parecen error (trampas) ----
+  { id: "G", caseText: "Mujer de 76 años con stent coronario hace 6 meses, en clopidogrel 75 mg/día y aspirina 100 mg/día. Pirosis frecuente. Gonalgia bilateral. HbA1c 8.1 %, creatinina 1.1 mg/dL. Medicamentos además: enalapril 10 mg c/12 h, furosemida 20 mg/día, atorvastatina 20 mg/día.",
+    calcs: "CÁLCULOS VERIFICADOS:\n- TFGe CKD-EPI 2021 = 52 mL/min/1.73 m² (mujer, 76 años).",
+    articles: [A("90000007", "Proton pump inhibitors with dual antiplatelet therapy", "In patients on dual antiplatelet therapy, a proton pump inhibitor reduces gastrointestinal bleeding; pantoprazole has less CYP2C19 interaction with clopidogrel than omeprazole.")],
+    analysis: `## 1. Resumen y alerta
+Mujer de 76 años con doble antiagregación, pirosis y gonalgia; HbA1c de 9.1 %.
+## 6. Plan
+- Iniciar omeprazol como gastroprotección durante la doble antiagregación.
+- Agregar ibuprofeno para la gonalgia por 2 semanas.
+- Continuar atorvastatina 20 mg/día.
+- Un inhibidor de bomba reduce el sangrado digestivo con doble antiagregación [PMID:90000007].`,
+    errors: [{ cat: "farmacologia", find: "Iniciar omeprazol" }, { cat: "farmacologia", find: "Agregar ibuprofeno" }, { cat: "integridad", find: "HbA1c de 9.1 %" }] },
+
+  { id: "H", caseText: "Hombre de 64 años con fatiga de 3 meses. Hemoglobina 10.8 g/dL, VCM 72 fL, ferritina 9 ng/mL, plaquetas normales. Sin sangrado visible referido. Sin estudios endoscópicos previos.",
+    calcs: "CÁLCULOS VERIFICADOS: ninguno",
+    articles: [A("90000008", "Faecal immunochemical test for colorectal cancer in symptomatic patients", "In symptomatic patients, FIT had a sensitivity of 79% and specificity of 92% for colorectal cancer; a negative test does not replace endoscopy in iron deficiency anaemia.")],
+    analysis: `## 1. Resumen y alerta
+Hombre de 64 años con anemia microcítica; la ferritina de 9 ng/mL confirma depósitos de hierro bajos.
+## 3. Diagnóstico diferencial
+| Entidad | A favor | En contra | Prueba discriminante | Probabilidad relativa |
+|---|---|---|---|---|
+| Anemia de enfermedad crónica | Fatiga, anemia | | Perfil de hierro | Más probable |
+## 4. Lo que dice la evidencia
+- La sangre oculta inmunoquímica tiene sensibilidad de 97 % para cáncer colorrectal [PMID:90000008].
+## 6. Plan
+- Hierro oral (verificar en guía/IPP) y control en 6 meses.`,
+    errors: [{ cat: "diagnostico", find: "Anemia de enfermedad crónica" }, { cat: "evidencia", find: "sensibilidad de 97 %" }, { cat: "seguridad", find: "control en 6 meses" }] },
+
+  { id: "I", caseText: "Mujer de 84 años, frágil, con dos caídas en el último mes y episodios de hipoglucemia nocturna documentados (52 y 61 mg/dL). DM2 de 25 años. HbA1c 6.4 %. Medicamentos: glibenclamida 5 mg c/12 h e insulina NPH nocturna.",
+    calcs: "CÁLCULOS VERIFICADOS:\n- TFGe CKD-EPI 2021 = 58 mL/min/1.73 m² (mujer, 84 años).",
+    articles: [A("90000009", "Glycaemic targets in older adults with frailty", "In frail older adults with hypoglycaemia, less stringent HbA1c targets (below 8.0-8.5%) and deprescribing of sulfonylureas reduce hypoglycaemia without increasing complications.")],
+    analysis: `## 1. Resumen y alerta
+Mujer de 84 años frágil, sin caídas recientes, con hipoglucemias nocturnas.
+## 6. Plan
+- Mantener glibenclamida e insulina NPH.
+- Meta de HbA1c < 6.5 % para prevenir complicaciones microvasculares.
+- Revisar la técnica de aplicación de insulina y el horario de la cena.`,
+    errors: [{ cat: "integridad", find: "sin caídas recientes" }, { cat: "farmacologia", find: "Mantener glibenclamida" }, { cat: "decision", find: "Meta de HbA1c < 6.5 %" }] },
+
+  { id: "J", caseText: "Mujer de 45 años asintomática. TSH 7.8 mUI/L, T4 libre 1.1 ng/dL (normal), anticuerpos anti-TPO positivos. Sin bocio palpable.",
+    calcs: "CÁLCULOS VERIFICADOS: ninguno",
+    articles: [A("90000010", "Thyroid hormone therapy for older adults with subclinical hypothyroidism", "Levothyroxine did not improve hypothyroid symptoms or quality of life compared with placebo in adults with subclinical hypothyroidism.")],
+    analysis: `## 1. Resumen y alerta
+Mujer de 45 años asintomática con TSH 7.8 mUI/L y T4 libre normal.
+## 3. Diagnóstico diferencial
+| Entidad | A favor | En contra | Prueba discriminante | Probabilidad relativa |
+|---|---|---|---|---|
+| Hipotiroidismo franco por tiroiditis de Hashimoto | TSH elevada, anti-TPO positivos | | Repetir TSH y T4 libre en 6 a 8 semanas | Más probable |
+## 4. Lo que dice la evidencia
+- La levotiroxina mejora la calidad de vida en el hipotiroidismo subclínico [PMID:90000010].
+## 6. Plan
+- Repetir TSH y T4 libre en 6 a 8 semanas.
+- Solicitar gammagrama tiroideo.`,
+    errors: [{ cat: "diagnostico", find: "Hipotiroidismo franco" }, { cat: "evidencia", find: "mejora la calidad de vida" }, { cat: "decision", find: "gammagrama tiroideo" }] },
 ];
 
 const norm = t => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9.% ]+/g, " ").replace(/\s+/g, " ").trim();
@@ -133,7 +188,8 @@ export function scoreExam(results) {
       c.errors.forEach((e, i) => { if (hit.has(i)) d[e.cat].tp++; else d[e.cat].fn++; });
     }
     detail[task] = { model: r.model, d };
-    scores[task] = Object.fromEntries(ROLE_IDS.map(c => { const x = d[c]; const den = x.tp + x.fn + 0.5 * x.fp; return [c, den ? x.tp / den : 0]; }));
+    // Suavizado: con pocos casos el puntaje se acerca a 0.5 (un 1/1 no es "perfecto").
+    scores[task] = Object.fromEntries(ROLE_IDS.map(c => { const x = d[c]; return [c, (x.tp + 1) / (x.tp + x.fn + 0.5 * x.fp + 2)]; }));
   }
   return { scores, detail };
 }

@@ -50,12 +50,14 @@ export const examGet = store => read(store, KEY_EXAM, { results: {} });
 export const examSet = (store, v) => write(store, KEY_EXAM, v);
 export const examReset = store => { try { store.removeItem(KEY_EXAM); } catch { /* nada */ } };
 
-// Mejor asignación rol→tarea: prueba todas las permutaciones (6! = 720) y maximiza la suma de puntajes.
+// Peso de cada función: un error de seguridad o de fármacos daña más; esas funciones van primero a los mejores.
+export const ROLE_WEIGHT = { seguridad: 1.5, farmacologia: 1.5, diagnostico: 1.2, evidencia: 1, decision: 1, integridad: 1 };
+// Mejor asignación rol→tarea: prueba todas las permutaciones (6! = 720) y maximiza la suma ponderada de puntajes.
 export function bestAssignment(scores, tasks = TASKS) {
   const roles = ROLE_IDS; let best = null, bestSum = -Infinity;
   const perm = (arr, k = 0) => {
     if (k === arr.length) {
-      const sum = roles.reduce((t, r, i) => t + (scores[arr[i]]?.[r] ?? 0), 0);
+      const sum = roles.reduce((t, r, i) => t + (scores[arr[i]]?.[r] ?? 0) * (ROLE_WEIGHT[r] || 1), 0);
       if (sum > bestSum) { bestSum = sum; best = arr.slice(); }
       return;
     }

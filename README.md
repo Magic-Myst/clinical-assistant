@@ -205,6 +205,11 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.11
+- El examen tiene 4 casos difíciles más (G a J), con 12 errores sutiles: omeprazol con clopidogrel; ibuprofeno con IECA y diurético; anemia ferropénica llamada "de enfermedad crónica" y sin estudio endoscópico; meta de HbA1c < 6.5 % y glibenclamida en una adulta mayor frágil con hipoglucemias; hipotiroidismo subclínico llamado "franco"; citas con la cifra cambiada. También tiene frases correctas que parecen error, para medir quién objeta de más. En total son 10 casos y 31 errores.
+- Los puntajes con pocos casos se suavizan: 1 de 1 ya no cuenta como perfecto.
+- Se asigna aunque falten modelos. Los que no terminaron parten de 0.4, y seguridad y farmacología pesan ×1.5 (diagnóstico ×1.2), así que las funciones críticas quedan con modelos medidos.
+
 ### 3.10: revisores según su capacidad
 - Las seis funciones del consejo (integridad, seguridad, evidencia, farmacología, diagnóstico y decisión) se asignan a los modelos según un **examen de revisores**: 6 casos de medicina interna con 19 errores sembrados, de 3 a 4 por tema, y 36 consultas. Cada modelo revisa cada caso; se mide por tema cuántos errores encuentra y cuántas objeciones falsas hace (puntaje = encontrados / (encontrados + omitidos + ½·falsos)). La asignación maximiza el total. Está en Ajustes → Revisores del consejo y continúa donde se quedó si se interrumpe.
 - Antes del examen se usa una asignación inicial razonable: farmacología a Gemini, seguridad a Qwen 3.8, evidencia a GLM, diagnóstico a Llama 3.3 o Nemotron, decisión a Mistral e integridad a Llama 4.

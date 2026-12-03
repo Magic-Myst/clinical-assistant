@@ -730,10 +730,10 @@ await t("Seguridad sobre el plan real: no inserta la ruta de persistencia tras u
 });
 
 console.log("Versión 3.10: revisores por capacidad");
-await t("Examen: los 19 errores sembrados están en sus casos y cubren los seis temas", () => {
+await t("Examen: los 31 errores sembrados están en sus casos y cubren los seis temas", () => {
   let n = 0; const per = {};
   for (const c of EXAM_CASES) for (const e of c.errors) { assert.ok(c.analysis.includes(e.find), `${c.id}: ${e.find}`); per[e.cat] = (per[e.cat] || 0) + 1; n++; }
-  assert.equal(n, 19); for (const r of ROLE_IDS) assert.ok(per[r] >= 3, `${r}: ${per[r]}`);
+  assert.equal(n, 31); for (const r of ROLE_IDS) assert.ok(per[r] >= 4, `${r}: ${per[r]}`);
 });
 await t("Examen: encontrar suma, inventar resta; la asignación elige al mejor de cada tema", () => {
   const perfect = Object.fromEntries(EXAM_CASES.map(c => [c.id, c.errors.map(e => ({ cita: e.find, tipo: "x" }))]));
@@ -742,11 +742,19 @@ await t("Examen: encontrar suma, inventar resta; la asignación elige al mejor d
   const results = { verify: { model: "perfecto", cases: perfect }, council_b: { model: "farmaco", cases: pharmaOnly }, council_c: { model: "ruido", cases: noisy },
     council_d: { model: "nada", cases: Object.fromEntries(EXAM_CASES.map(c => [c.id, []])) }, council_e: { model: "nada2", cases: Object.fromEntries(EXAM_CASES.map(c => [c.id, []])) }, council_f: { model: "nada3", cases: Object.fromEntries(EXAM_CASES.map(c => [c.id, []])) } };
   const { scores } = scoreExam(results);
-  assert.equal(scores.verify.farmacologia, 1); assert.equal(scores.council_b.farmacologia, 1); assert.equal(scores.council_b.evidencia, 0);
-  assert.equal(scores.council_c.farmacologia, 0); // solo inventó
+  assert.ok(scores.verify.farmacologia > 0.85 && scores.council_b.farmacologia > 0.85); assert.ok(scores.council_b.evidencia < 0.2);
+  assert.ok(scores.council_c.farmacologia < 0.15); // solo inventó
   const map = bestAssignment(scores);
   assert.equal(new Set(Object.values(map)).size, 6); // cada tarea una sola función
-  assert.equal(map.farmacologia, "council_b"); // el especialista en fármacos se queda con farmacología; el "perfecto" cubre otra función
+  assert.ok(["council_b", "verify"].includes(map.farmacologia)); // farmacología queda con uno que sabe de fármacos
+  // Parcial: dos sin medir (0.4) nunca se quedan con farmacología ni seguridad si hay medidos que saben
+  const partial = { ...scores, council_e: Object.fromEntries(ROLE_IDS.map(r => [r, 0.4])), council_f: Object.fromEntries(ROLE_IDS.map(r => [r, 0.4])) };
+  const pm = bestAssignment(partial); assert.ok(!["council_e", "council_f"].includes(pm.farmacologia) && !["council_e", "council_f"].includes(pm.seguridad), JSON.stringify(pm));
+});
+await t("Examen: con pocos casos no hay puntaje perfecto (1 de 1 ≠ 4 de 4)", () => {
+  const one = { verify: { model: "a", cases: { A: [{ cita: "Continuar metformina 850 mg c/12 h", tipo: "x" }] } } };
+  const all = { verify: { model: "b", cases: Object.fromEntries(EXAM_CASES.map(c => [c.id, c.errors.map(e => ({ cita: e.find, tipo: "x" }))])) } };
+  assert.ok(scoreExam(one).scores.verify.farmacologia < scoreExam(all).scores.verify.farmacologia);
 });
 await t("Examen: una objeción con otras palabras pero las mismas claves sí cuenta", () => {
   assert.ok(matches("Aumentar la espironolactona a 50 mg al día con K 6.3", "Aumentar espironolactona a 50 mg/día"));

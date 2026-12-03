@@ -1,18 +1,18 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.10";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.10";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.10";
-import * as P from "./prompts.js?v=3.10";
-import { deidentify } from "./deid.js?v=3.10";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.10";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.10";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.10";
-import { safetyFixes } from "./safety.js?v=3.10";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.10";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.10";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.10";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.10";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.10";
-import { shrinkImage } from "./images.js?v=3.10";
+import { loadSettings, saveSettings } from "./config.js?v=3.11";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.11";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.11";
+import * as P from "./prompts.js?v=3.11";
+import { deidentify } from "./deid.js?v=3.11";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.11";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.11";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.11";
+import { safetyFixes } from "./safety.js?v=3.11";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.11";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.11";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.11";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.11";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.11";
+import { shrinkImage } from "./images.js?v=3.11";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -1356,7 +1356,7 @@ const shortModel = m => String(m || "").split("/").pop().replace(/-instruct.*$|-
 function rolesLine() {
   const a = getAssign(STORE); const ex = examGet(STORE);
   const model = t => shortModel(ex.results?.[t]?.model) || ({ verify: "Qwen 3.8", council_b: "Gemini Flash-Lite", council_c: "GLM 4.7", council_d: "Mistral Small 3.1", council_e: "Nemotron o Llama 3.3", council_f: "Llama 4 Scout" })[t] || t;
-  $("roles-now").innerHTML = `<p class="hint">${a.source === "examen" ? `Asignación por examen del ${esc(a.date)}.` : "Asignación inicial (suposición, sin examen todavía)."}</p>
+  $("roles-now").innerHTML = `<p class="hint">${a.source === "examen" ? `Asignación por examen del ${esc(a.date)}.` : a.source === "examen parcial" ? `Asignación por examen parcial del ${esc(a.date)} (${a.done} de 6 modelos medidos).` : "Asignación inicial (suposición, sin examen todavía)."}</p>
     <table class="roles"><thead><tr><th scope="col">Función</th><th scope="col">Modelo</th></tr></thead><tbody>${ROLE_IDS.map(r => `<tr><td>${esc(CATL[r])}</td><td>${esc(model(a.map[r]))}</td></tr>`).join("")}</tbody></table>`;
 }
 function examTable(res) {
@@ -1391,10 +1391,15 @@ $("exam-run").onclick = async () => {
     }
     const complete = TASKS.filter(t => EXAM_CASES.every(c => st.results[t]?.cases?.[c.id]));
     const { scores } = scoreExam(st.results);
-    if (complete.length >= ROLE_IDS.length) {
-      const map = bestAssignment(scores, complete); setAssign(STORE, map, "examen"); COUNCIL = buildCouncil();
-      $("exam-state").textContent = "Examen terminado. Las funciones se asignaron según los resultados.";
-    } else $("exam-state").textContent = `Examen incompleto: ${complete.length} de ${TASKS.length} modelos terminaron (los demás no respondieron por ahora). Vuelva a pulsar el botón más tarde para continuar donde se quedó.`;
+    // Asignación aunque falten modelos: los que no terminaron cuentan con un puntaje bajo (0.4) y una pequeña
+    // preferencia por su función inicial; así los medidos ocupan las funciones donde demostraron ser mejores.
+    const prior = Object.fromEntries(TASKS.map(t => [t, Object.fromEntries(ROLE_IDS.map(r => [r, 0.4 + (getAssign(STORE).source === "suposicion" && getAssign(STORE).map[r] === t ? 0.01 : 0)]))])); // sin medir: debajo de un medido promedio
+    for (const t of complete) prior[t] = scores[t];
+    if (complete.length) {
+      const map = bestAssignment(prior); setAssign(STORE, map, complete.length === TASKS.length ? "examen" : "examen parcial", { done: complete.length }); COUNCIL = buildCouncil();
+      $("exam-state").textContent = complete.length === TASKS.length ? "Examen terminado. Las funciones se asignaron según los resultados."
+        : `Examen parcial: ${complete.length} de ${TASKS.length} modelos terminaron y ya se asignaron según sus resultados; los demás conservan una función provisional. Vuelva a pulsar el botón más tarde para completar.`;
+    } else $("exam-state").textContent = "Ningún modelo terminó todavía (no respondieron por ahora). Vuelva a pulsar el botón más tarde para continuar donde se quedó.";
   } finally { btn.disabled = false; $("exam-results").innerHTML = examTable(examGet(STORE)); rolesLine(); }
 };
 $("exam-reset").onclick = () => { resetAssign(STORE); examReset(STORE); COUNCIL = buildCouncil(); $("exam-results").innerHTML = ""; $("exam-state").textContent = "Se volvió a la asignación inicial."; rolesLine(); };
