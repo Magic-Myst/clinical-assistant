@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%232f5bd3'/><path d='M42 20h16v22h22v16H58v22H42V58H20V42h22z' fill='%23fbfcfe'/></svg>">
   <link rel="preload" href="fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/familjen-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/styles.css?v=3.9">
+  <link rel="stylesheet" href="css/styles.css?v=3.10">
 </head>
 <body>
   <header class="bar">
@@ -244,6 +244,19 @@
           <div class="actions-row"><button class="btn btn-quiet" id="mem-clear" type="button">Olvidar respuestas guardadas</button></div>
         </div>
 
+        <div class="personal-link">
+          <h2>Revisores del consejo</h2>
+          <p>Cada revisor del consejo tiene una función: integridad de datos, seguridad clínica, evidencia, farmacología, diagnóstico y decisión. El examen pone a todos los modelos a revisar seis casos con 19 errores sembrados, y asigna cada función al modelo que mejor encuentra esos errores sin inventar otros. Usa unas 36 consultas gratuitas y tarda entre 5 y 15 minutos. Si se interrumpe, continúa donde se quedó.</p>
+          <div id="roles-now"></div>
+          <div class="actions-row"><button class="btn" id="exam-run" type="button">Hacer el examen de revisores</button> <button class="btn btn-quiet" id="exam-reset" type="button">Volver a la asignación inicial</button></div>
+          <p class="hint" id="exam-state" role="status" aria-live="polite"></p>
+          <div id="exam-results"></div>
+          <h3>Reputación por uso</h3>
+          <p class="hint">Con cada caso real, la página cuenta por modelo y por tema cuántas objeciones resultaron ciertas (coincidieron con otro revisor, con el código o la junta las aceptó) y cuántas falsas (el código las refutó o la junta las rechazó). Un modelo que suele equivocarse en un tema ya no puede corregir solo con el veto clínico.</p>
+          <div id="rep-table"></div>
+          <div class="actions-row"><button class="btn btn-quiet" id="rep-reset" type="button">Borrar reputación</button></div>
+        </div>
+
         <details class="about">
           <summary>Acerca de esta herramienta</summary>
           <p>Basada en el skill clinical-assistant v7.0 (licencia CC-BY-4.0), adaptada a modelos de IA gratuitos. Las búsquedas son en vivo en PubMed, ClinicalTrials.gov y Europe PMC. Un segundo modelo revisa cada análisis y la página comprueba citas, cálculos y datos; lo que no se pudo corregir se marca.</p>
@@ -256,11 +269,11 @@
   <footer class="foot">
     <div class="container">
       <p><strong>Borrador de apoyo a la decisión clínica.</strong> No es un diagnóstico ni una prescripción y no sustituye el juicio del médico tratante. Verifique dosis y umbrales en la guía o la información para prescribir vigente.</p>
-      <p class="ver">Versión 3.9</p>
+      <p class="ver">Versión 3.10</p>
     </div>
   </footer>
 
   <noscript><p class="container">Esta herramienta necesita JavaScript activado.</p></noscript>
-  <script type="module" src="js/app.js?v=3.9"></script>
+  <script type="module" src="js/app.js?v=3.10"></script>
 </body>
 </html>

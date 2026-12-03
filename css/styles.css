@@ -406,3 +406,10 @@ details.fold > summary:focus-visible { outline: 3px solid var(--color-focus); ou
 .resumen li::first-letter, .res-next p::first-letter { text-transform: uppercase; }
 .res-next .res-now { margin-top: var(--space-2xs); font-size: var(--text-md); font-weight: 400; color: var(--color-ink); }
 .res-crit li::first-letter { text-transform: none; } /* "pH", "TP/INR": respetar mayúsculas y minúsculas */
+
+/* Revisores del consejo */
+table.roles { width: 100%; border-collapse: collapse; margin: var(--space-xs) 0; font-size: var(--text-sm); }
+table.roles th, table.roles td { padding: var(--space-2xs) var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-rule); text-align: left; vertical-align: top; }
+table.roles th { font-weight: 600; color: var(--color-ink-2); }
+table.roles .fp { color: var(--color-muted); }
+table.roles td:first-child { min-width: 9rem; overflow-wrap: anywhere; }

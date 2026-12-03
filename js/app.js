@@ -1,16 +1,18 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.9";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.9";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.9";
-import * as P from "./prompts.js?v=3.9";
-import { deidentify } from "./deid.js?v=3.9";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.9";
-import { safetyFixes } from "./safety.js?v=3.9";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.9";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.9";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.9";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.9";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.9";
-import { shrinkImage } from "./images.js?v=3.9";
+import { loadSettings, saveSettings } from "./config.js?v=3.10";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.10";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.10";
+import * as P from "./prompts.js?v=3.10";
+import { deidentify } from "./deid.js?v=3.10";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.10";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.10";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.10";
+import { safetyFixes } from "./safety.js?v=3.10";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.10";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.10";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.10";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.10";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.10";
+import { shrinkImage } from "./images.js?v=3.10";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -172,12 +174,19 @@ const TIPOS = { dato_inventado: "Dato que no está en el caso", termino_incorrec
 //  - una sola voz → no se toca: se muestra para que el médico decida.
 // El consejo se arma con las tareas que ofrece el Worker (verify y council_*): agregar un revisor más
 // es solo agregar "council_e" en la variable PROVIDERS de Cloudflare.
-const roleLabel = (k, i) => `Revisor ${i + 1}${P.ROLES[k] ? ` (${P.ROLES[k][0]})` : ""}`;
-let COUNCIL = ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"].map((k, i) => [k, roleLabel(k, i)]);
+// Consejo: cada función (rol) la cumple el modelo que le asignó el examen de revisores (o la suposición inicial).
+const STORE = (() => { try { return globalThis.localStorage || null; } catch { return null; } })() || { getItem: () => null, setItem() {}, removeItem() {} };
+let AVAILABLE = null; // tareas del consejo que el Worker ofrece (null = todavía no se consultó)
+function buildCouncil() {
+  const map = getAssign(STORE).map;
+  return ROLE_IDS.map(role => [map[role], role]).filter(([task]) => !AVAILABLE || AVAILABLE.includes(task))
+    .map(([task, role], i) => [task, `Revisor ${i + 1} (${P.ROLES[role][0]})`, role]);
+}
+let COUNCIL = buildCouncil();
 let COMPACT = new Set(["council_c", "council_e", "council_f"]); // revisores de GitHub Models: consulta corta
 function setCouncil(tasks) {
-  const t = Object.keys(tasks || {}).filter(k => (k === "verify" || /^council_/.test(k)) && (tasks[k] || []).length).sort();
-  if (t.length) COUNCIL = t.map((k, i) => [k, roleLabel(k, i)]);
+  const t = Object.keys(tasks || {}).filter(k => (k === "verify" || /^council_/.test(k)) && (tasks[k] || []).length);
+  if (t.length) { AVAILABLE = t; COUNCIL = buildCouncil(); }
 }
 // Cada frase con PMID se compara con el artículo citado; las citas que no sustentan lo dicho se retiran ANTES del consejo.
 async function citeCheck(content, articles, onWait, deadline = 0) {
@@ -218,6 +227,7 @@ const REVIEW_BUDGET = { cites: 120000, council: 420000, replica: 150000 };
 const CRITICAL = /dato_inventado|contradice_calculo|contradice_contexto|contraindicacion|omision_peligrosa|dosis_sin_verificar|descartado_sin_dato/;
 function clinicalVeto(c, fix, ctx) {
   if (!CRITICAL.test(c.tipo || "") || !fix) return false;
+  const repu = repScore(STORE, fix.by, catOf(c.tipo)); if (repu !== null && repu < 0.4) return false; // un modelo que suele equivocarse en este tema no veta solo
   const rep = (fix.reemplazo || "").trim();
   if (rep && !removesClinicalContent(fix.cita, rep).length) return true; // aditiva o solo matiza
   if (c.tipo === "dato_inventado") {
@@ -239,9 +249,9 @@ async function reviewAnalysis(content, ctx, onWait) {
   const short = `CASO ORIGINAL (recortado):\n${ctx.caseText.slice(0, 2500)}\n\n${(ctx.calcs || "").slice(0, 1500)}\n\n${P.evidenceBlock((ctx.articles || []).map(a => ({ ...a, abstract: a.snippet || String(a.abstract || "").slice(0, 400) })))}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\n${
     issues.length ? issues.map(i => `- ${i.tipo}: «${i.cita}»`).join("\n") : "ninguno"}\n\nANÁLISIS:\n${content.slice(0, 8000)}`;
   const councilEnd = Date.now() + REVIEW_BUDGET.council;
-  const ask = task => client.chat({ task, system: P.VERIFY + (P.ROLES[task] ? "\n" + P.ROLES[task][1] : ""), json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "", deadline: councilEnd }, onWait);
+  const ask = (task, role) => client.chat({ task, system: P.VERIFY + (P.ROLES[role] ? "\n" + P.ROLES[role][1] : ""), json: true, maxTokens: 1500, user: COMPACT.has(task) ? short : user, avoid: ctx.writer || "", deadline: councilEnd }, onWait);
   // Los revisores arrancan escalonados (no todos en el mismo segundo) para no chocar con los límites por minuto.
-  const runs = await Promise.allSettled(COUNCIL.map(([task], i) => new Promise(res => setTimeout(res, i * 2500)).then(() => ask(task))));
+  const runs = await Promise.allSettled(COUNCIL.map(([task, , role], i) => new Promise(res => setTimeout(res, i * 2500)).then(() => ask(task, role))));
   // Paciencia: hasta dos rondas más para los que fallaron (30 s y 60 s), uno por uno. Vale más un consejo completo que uno rápido.
   // Los reintentos van en paralelo y solo mientras quede tiempo del tope del consejo.
   for (const secs of [30, 60]) {
@@ -249,7 +259,7 @@ async function reviewAnalysis(content, ctx, onWait) {
     if (!failed.length || councilEnd - Date.now() < (secs + 60) * 1000) break;
     for (let w = secs; w > 0; w--) { onWait(w); await new Promise(res => setTimeout(res, 1000)); }
     onWait(0);
-    const again = await Promise.allSettled(failed.map((i, k) => new Promise(res => setTimeout(res, k * 2500)).then(() => ask(COUNCIL[i][0]))));
+    const again = await Promise.allSettled(failed.map((i, k) => new Promise(res => setTimeout(res, k * 2500)).then(() => ask(COUNCIL[i][0], COUNCIL[i][2]))));
     failed.forEach((i, k) => { runs[i] = again[k]; });
   }
   const panel = []; const seenModels = new Set(); const refuted = [];
@@ -259,7 +269,7 @@ async function reviewAnalysis(content, ctx, onWait) {
     try { probs = (parseJSONLoose(r.value.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1)
       .filter(p => !(ctx.protect || []).some(x => findLoose(x, p.cita) !== -1)).filter(p => isPatientClaim(p, content)).slice(0, 10); } catch { /* respuesta no válida */ }
     // Objeciones de cita comprobadas por código: si el resumen sí lo dice (o es un dato del caso), se descartan.
-    probs = probs.filter(p => { const why = refutedCiteClaim(p, content, ctx.articles || [], [ctx.caseText, ctx.calcs].join("\n")); if (why) refuted.push({ ...p, by: r.value.model, why }); return !why; });
+    probs = probs.filter(p => { const why = refutedCiteClaim(p, content, ctx.articles || [], [ctx.caseText, ctx.calcs].join("\n")); if (why) { refuted.push({ ...p, by: r.value.model, why }); repUpdate(STORE, r.value.model, catOf(p.tipo), false, 1); } return !why; });
     const self = ctx.writer && r.value.model === ctx.writer; // un modelo no revisa su propio texto
     const dup = self || seenModels.has(r.value.model); seenModels.add(r.value.model);
     panel.push({ label: COUNCIL[i][1], ok: !dup, dup, self, model: r.value.model, probs: dup ? [] : probs, before: (r.value.fallbacks || []).map(f => String(f).replace(/^(\S+)\s+(\S+):\s*(\d{3})?.*$/, (m, prov, mod, code) => `${mod.split("/").pop()}${code ? " " + code : ""}`)).slice(0, 4) });
@@ -275,6 +285,8 @@ async function reviewAnalysis(content, ctx, onWait) {
     c.votes.add(v.label); c.fixes.push({ cita: p.cita, reemplazo: p.reemplazo || "", explicacion: p.explicacion, by: v.model });
     if (!c.explicacion) c.explicacion = p.explicacion;
   }
+  // Reputación: objeción que coincide con otro revisor o con lo que detectó el código = acierto de ese modelo en ese tema.
+  for (const c of clusters) if (c.votes.size >= 2 || (c.code && c.fixes.length)) for (const f of c.fixes) repUpdate(STORE, f.by, catOf(c.tipo), true, 1);
   const solo = voters.length <= 1;
   const toApply = [], single = [], pending = [];
   for (const c of clusters) {
@@ -295,6 +307,7 @@ async function reviewAnalysis(content, ctx, onWait) {
       for (const r of (parseJSONLoose(rr.content).respuestas || [])) {
         const o = open[(+r.id || 0) - 1]; if (!o || !/acepto|rechazo/.test(r.decision || "")) continue;
         replica.push({ ...o, decision: /acepto/.test(r.decision) ? "acepto" : "rechazo", motivo: r.motivo || "", reemplazo: /acepto/.test(r.decision) ? (r.reemplazo ?? o.reemplazo ?? "") : o.reemplazo, model: rr.model });
+        if (o.by) repUpdate(STORE, o.by, catOf(o.tipo), /acepto/.test(r.decision), /acepto/.test(r.decision) ? 1 : 0.5); // la junta aceptó o rechazó su objeción
       }
     } catch { /* sin réplica: las observaciones quedan para el médico */ }
   }
@@ -1336,6 +1349,57 @@ $("aj-copiar").onclick = async () => {
   try { await navigator.clipboard.writeText(link); $("aj-copiar").textContent = "Copiado"; }
   catch { $("aj-enlace").select(); $("aj-copiar").textContent = "Selecciónelo y cópielo"; }
 };
+
+// ---------- Revisores del consejo: asignación, examen y reputación ----------
+const CATL = Object.fromEntries(ROLE_IDS.map(r => [r, P.ROLES[r][0]]));
+const shortModel = m => String(m || "").split("/").pop().replace(/-instruct.*$|-fp8.*$|:free$/, "");
+function rolesLine() {
+  const a = getAssign(STORE); const ex = examGet(STORE);
+  const model = t => shortModel(ex.results?.[t]?.model) || ({ verify: "Qwen 3.8", council_b: "Gemini Flash-Lite", council_c: "GLM 4.7", council_d: "Mistral Small 3.1", council_e: "Nemotron o Llama 3.3", council_f: "Llama 4 Scout" })[t] || t;
+  $("roles-now").innerHTML = `<p class="hint">${a.source === "examen" ? `Asignación por examen del ${esc(a.date)}.` : "Asignación inicial (suposición, sin examen todavía)."}</p>
+    <table class="roles"><thead><tr><th scope="col">Función</th><th scope="col">Modelo</th></tr></thead><tbody>${ROLE_IDS.map(r => `<tr><td>${esc(CATL[r])}</td><td>${esc(model(a.map[r]))}</td></tr>`).join("")}</tbody></table>`;
+}
+function examTable(res) {
+  const { detail } = scoreExam(res.results || {}); const tasks = Object.keys(detail); if (!tasks.length) return "";
+  const cell = x => { const n = x.tp + x.fn; return `${x.tp}/${n}${x.fp ? `<span class="fp"> +${x.fp} falsas</span>` : ""}`; };
+  return `<div class="table-wrap"><table class="roles"><thead><tr><th scope="col">Modelo</th>${ROLE_IDS.map(r => `<th scope="col">${esc(CATL[r])}</th>`).join("")}</tr></thead><tbody>
+    ${tasks.map(t => `<tr><td>${esc(shortModel(detail[t].model))}</td>${ROLE_IDS.map(r => `<td>${cell(detail[t].d[r])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    <p class="hint">Errores encontrados de los sembrados en cada tema; «falsas» son objeciones que no correspondían a ningún error sembrado.</p>`;
+}
+function repLine() {
+  const r = repGet(STORE); const models = Object.keys(r);
+  $("rep-table").innerHTML = models.length ? `<div class="table-wrap"><table class="roles"><thead><tr><th scope="col">Modelo</th>${ROLE_IDS.map(c => `<th scope="col">${esc(CATL[c])}</th>`).join("")}</tr></thead><tbody>
+    ${models.map(m => `<tr><td>${esc(shortModel(m))}</td>${ROLE_IDS.map(c => { const x = r[m][c]; return `<td>${x ? `${x.ok} ciertas, ${x.bad} falsas` : "sin datos"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`
+    : `<p class="hint">Todavía sin datos: se llena con los casos que analice.</p>`;
+}
+$("exam-run").onclick = async () => {
+  const btn = $("exam-run"); if (!client.hasAI()) { $("exam-state").textContent = "Primero conecte la IA en esta misma pantalla."; return; }
+  btn.disabled = true; const st = examGet(STORE); st.results = st.results || {};
+  const total = TASKS.length * EXAM_CASES.length; let done = Object.values(st.results).reduce((t, r) => t + Object.keys(r.cases || {}).length, 0);
+  try {
+    for (const task of TASKS) for (const c of EXAM_CASES) {
+      if (st.results[task]?.cases?.[c.id]) continue;
+      $("exam-state").textContent = `Examen en curso: ${done} de ${total} revisiones. No cierre esta página.`;
+      const user = `CASO ORIGINAL:\n${c.caseText}\n\n${c.calcs}\n\nMEMO DE IMAGEN: no hay\n\n${P.evidenceBlock(c.articles)}\n\nPROBLEMAS DETECTADOS POR LA PÁGINA:\nninguno\n\nANÁLISIS:\n${c.analysis}`;
+      try {
+        const r = await client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user, deadline: Date.now() + 150000 }, secs => { $("exam-state").textContent = `${waitText(secs)} (${done} de ${total})`; });
+        let probs = []; try { probs = (parseJSONLoose(r.content).problemas || []).filter(p => p && p.cita); } catch { /* respuesta no válida: cuenta como nada encontrado */ }
+        st.results[task] = st.results[task] || { cases: {} }; st.results[task].model = r.model; st.results[task].cases[c.id] = probs.map(p => ({ cita: p.cita, tipo: p.tipo || "" }));
+        done++; examSet(STORE, st);
+      } catch (e) { onAuthError(e); /* este modelo no respondió ahora; se reintenta al continuar */ }
+      await new Promise(res => setTimeout(res, 3000)); // espacio entre consultas para no chocar con límites por minuto
+    }
+    const complete = TASKS.filter(t => EXAM_CASES.every(c => st.results[t]?.cases?.[c.id]));
+    const { scores } = scoreExam(st.results);
+    if (complete.length >= ROLE_IDS.length) {
+      const map = bestAssignment(scores, complete); setAssign(STORE, map, "examen"); COUNCIL = buildCouncil();
+      $("exam-state").textContent = "Examen terminado. Las funciones se asignaron según los resultados.";
+    } else $("exam-state").textContent = `Examen incompleto: ${complete.length} de ${TASKS.length} modelos terminaron (los demás no respondieron por ahora). Vuelva a pulsar el botón más tarde para continuar donde se quedó.`;
+  } finally { btn.disabled = false; $("exam-results").innerHTML = examTable(examGet(STORE)); rolesLine(); }
+};
+$("exam-reset").onclick = () => { resetAssign(STORE); examReset(STORE); COUNCIL = buildCouncil(); $("exam-results").innerHTML = ""; $("exam-state").textContent = "Se volvió a la asignación inicial."; rolesLine(); };
+$("rep-reset").onclick = () => { repReset(STORE); repLine(); };
+try { rolesLine(); repLine(); $("exam-results").innerHTML = examTable(examGet(STORE)); } catch { /* */ }
 
 function memLine() { const n = client.memory.count(); $("mem-count").textContent = n ? `${plural(n, "respuesta guardada", "respuestas guardadas")}.` : "No hay respuestas guardadas."; }
 $("mem-clear").onclick = () => { client.memory.clear(); memLine(); };

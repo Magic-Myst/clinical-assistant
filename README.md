@@ -205,6 +205,12 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.10: revisores según su capacidad
+- Las seis funciones del consejo (integridad, seguridad, evidencia, farmacología, diagnóstico y decisión) se asignan a los modelos según un **examen de revisores**: 6 casos de medicina interna con 19 errores sembrados, de 3 a 4 por tema, y 36 consultas. Cada modelo revisa cada caso; se mide por tema cuántos errores encuentra y cuántas objeciones falsas hace (puntaje = encontrados / (encontrados + omitidos + ½·falsos)). La asignación maximiza el total. Está en Ajustes → Revisores del consejo y continúa donde se quedó si se interrumpe.
+- Antes del examen se usa una asignación inicial razonable: farmacología a Gemini, seguridad a Qwen 3.8, evidencia a GLM, diagnóstico a Llama 3.3 o Nemotron, decisión a Mistral e integridad a Llama 4.
+- **Reputación por uso real**, sin consultas extra. Cuentan como ciertas las objeciones que coinciden con otro revisor o con el código, o que la junta acepta. Cuentan como falsas las que el código refuta o la junta rechaza. Un modelo con mala reputación en un tema ya no puede corregir solo con el veto clínico.
+- No requiere cambiar el Worker.
+
 ### 3.9
 - Correcciones a partir del resultado real de la 3.8. Los datos críticos faltantes se piden en paralelo y ya no son la raíz del árbol: la próxima decisión es la prueba de la hipótesis prioritaria.
 - La ruta "si persiste la sospecha" solo se agrega tras una prueba de imagen, y la regla de cetoacidosis ya no modifica las filas de tabla.

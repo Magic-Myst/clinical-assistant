@@ -7,6 +7,8 @@ import { CALCULATORS } from "../js/calculators.js";
 import { deidentify } from "../js/deid.js";
 import { drugsFromText } from "../js/dict.js";
 import { safetyFixes } from "../js/safety.js";
+import { ROLE_IDS, TASKS, catOf, bestAssignment, repUpdate, repScore, getAssign, DEFAULT_ASSIGN } from "../js/roles.js";
+import { EXAM_CASES, scoreExam, matches } from "../js/exam.js";
 import { criticalMissing } from "../js/labs.js";
 import { readFileSync } from "node:fs";
 import * as PR from "../js/prompts.js";
@@ -725,6 +727,38 @@ await t("Seguridad sobre el plan real: no inserta la ruta de persistencia tras u
   assert.ok(!/persiste la sospecha/.test(lines[i + 1]), lines[i + 1]);
   const row = lines.find(l => /^\| Cetoacidosis/.test(l)); assert.equal((row.match(/\|/g) || []).length, 6, row);
   assert.ok(!/PMID N1|cita de referencia/.test(r.text)); assert.match(r.text, /sin cita verificable/);
+});
+
+console.log("Versión 3.10: revisores por capacidad");
+await t("Examen: los 19 errores sembrados están en sus casos y cubren los seis temas", () => {
+  let n = 0; const per = {};
+  for (const c of EXAM_CASES) for (const e of c.errors) { assert.ok(c.analysis.includes(e.find), `${c.id}: ${e.find}`); per[e.cat] = (per[e.cat] || 0) + 1; n++; }
+  assert.equal(n, 19); for (const r of ROLE_IDS) assert.ok(per[r] >= 3, `${r}: ${per[r]}`);
+});
+await t("Examen: encontrar suma, inventar resta; la asignación elige al mejor de cada tema", () => {
+  const perfect = Object.fromEntries(EXAM_CASES.map(c => [c.id, c.errors.map(e => ({ cita: e.find, tipo: "x" }))]));
+  const pharmaOnly = Object.fromEntries(EXAM_CASES.map(c => [c.id, c.errors.filter(e => e.cat === "farmacologia").map(e => ({ cita: e.find, tipo: "dosis_sin_verificar" }))]));
+  const noisy = Object.fromEntries(EXAM_CASES.map(c => [c.id, [{ cita: c.analysis.split("\n")[1].slice(0, 40), tipo: "dosis_sin_verificar" }, { cita: c.analysis.split("\n")[1].slice(5, 45), tipo: "cita_desviada" }]]));
+  const results = { verify: { model: "perfecto", cases: perfect }, council_b: { model: "farmaco", cases: pharmaOnly }, council_c: { model: "ruido", cases: noisy },
+    council_d: { model: "nada", cases: Object.fromEntries(EXAM_CASES.map(c => [c.id, []])) }, council_e: { model: "nada2", cases: Object.fromEntries(EXAM_CASES.map(c => [c.id, []])) }, council_f: { model: "nada3", cases: Object.fromEntries(EXAM_CASES.map(c => [c.id, []])) } };
+  const { scores } = scoreExam(results);
+  assert.equal(scores.verify.farmacologia, 1); assert.equal(scores.council_b.farmacologia, 1); assert.equal(scores.council_b.evidencia, 0);
+  assert.equal(scores.council_c.farmacologia, 0); // solo inventó
+  const map = bestAssignment(scores);
+  assert.equal(new Set(Object.values(map)).size, 6); // cada tarea una sola función
+  assert.equal(map.farmacologia, "council_b"); // el especialista en fármacos se queda con farmacología; el "perfecto" cubre otra función
+});
+await t("Examen: una objeción con otras palabras pero las mismas claves sí cuenta", () => {
+  assert.ok(matches("Aumentar la espironolactona a 50 mg al día con K 6.3", "Aumentar espironolactona a 50 mg/día"));
+  assert.ok(!matches("Beta-bloqueador para las palpitaciones", "Agregar claritromicina"));
+});
+await t("Reputación por tema y temas de cada tipo de objeción", () => {
+  const mem = new Map(); const store = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
+  assert.equal(repScore(store, "m", "farmacologia"), null);
+  repUpdate(store, "m", "farmacologia", false); repUpdate(store, "m", "farmacologia", false); repUpdate(store, "m", "farmacologia", false);
+  assert.ok(repScore(store, "m", "farmacologia") < 0.4); repUpdate(store, "m", "evidencia", true); assert.ok(repScore(store, "m", "evidencia") > 0.5);
+  assert.equal(catOf("dosis_sin_verificar"), "farmacologia"); assert.equal(catOf("cita_desviada"), "evidencia"); assert.equal(catOf("omision_peligrosa"), "seguridad");
+  assert.deepEqual(getAssign(store).map, DEFAULT_ASSIGN); assert.equal(new Set(Object.values(DEFAULT_ASSIGN)).size, 6);
 });
 
 console.log("Sintaxis");

@@ -1,0 +1,68 @@
+// Funciones del consejo y qué modelo cumple cada una.
+// La asignación sale del examen de revisores (errores sembrados) si ya se corrió; si no, de una suposición razonable.
+// La reputación por uso real (objeciones confirmadas o refutadas por la página) decide cuánto pesa una sola voz.
+
+export const ROLE_IDS = ["seguridad", "farmacologia", "evidencia", "diagnostico", "decision", "integridad"];
+export const TASKS = ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"];
+
+// Suposición inicial (antes del examen): lo que exige más conocimiento médico, a los modelos más grandes.
+// verify = Qwen 3.8; council_b = Gemini Flash-Lite; council_c = GLM 4.7; council_d = Mistral Small; council_e = Nemotron/Llama 3.3; council_f = Llama 4 Scout.
+export const DEFAULT_ASSIGN = { farmacologia: "council_b", seguridad: "verify", evidencia: "council_c", diagnostico: "council_e", decision: "council_d", integridad: "council_f" };
+
+// Tema de cada tipo de observación.
+export function catOf(tipo = "") {
+  if (/dosis|contraindicacion|interaccion/.test(tipo)) return "farmacologia";
+  if (/cita_desviada|frase_no_textual|nivel/.test(tipo)) return "evidencia";
+  if (/dato_inventado|contradice_calculo|desconocido/.test(tipo)) return "integridad";
+  if (/omision_peligrosa|descartado_sin_dato|contradice_contexto|urgencia/.test(tipo)) return "seguridad";
+  if (/termino_incorrecto|diagnostico/.test(tipo)) return "diagnostico";
+  return "decision";
+}
+
+const KEY_ASSIGN = "ac-roles", KEY_REP = "ac-reputacion", KEY_EXAM = "ac-examen";
+const read = (store, k, d) => { try { const v = JSON.parse(store.getItem(k) || "null"); return v ?? d; } catch { return d; } };
+const write = (store, k, v) => { try { store.setItem(k, JSON.stringify(v)); } catch { /* almacenamiento lleno o bloqueado */ } };
+
+export function getAssign(store) {
+  const a = read(store, KEY_ASSIGN, null);
+  if (a && ROLE_IDS.every(r => TASKS.includes(a.map?.[r]))) return a;
+  return { map: { ...DEFAULT_ASSIGN }, source: "suposicion" };
+}
+export const setAssign = (store, map, source, extra = {}) => write(store, KEY_ASSIGN, { map, source, date: new Date().toISOString().slice(0, 10), ...extra });
+export const resetAssign = store => { try { store.removeItem(KEY_ASSIGN); } catch { /* nada */ } };
+
+// Reputación por modelo y tema: aciertos y errores ponderados. Puntaje = (aciertos+1)/(aciertos+errores+2).
+export function repGet(store) { return read(store, KEY_REP, {}); }
+export function repUpdate(store, model, cat, good, w = 1) {
+  if (!model || !cat) return;
+  const r = repGet(store); r[model] = r[model] || {}; const c = r[model][cat] = r[model][cat] || { ok: 0, bad: 0 };
+  c[good ? "ok" : "bad"] = Math.round((c[good ? "ok" : "bad"] + w) * 10) / 10;
+  write(store, KEY_REP, r);
+}
+export function repScore(store, model, cat) {
+  const c = repGet(store)?.[model]?.[cat]; if (!c) return null;
+  return (c.ok + 1) / (c.ok + c.bad + 2);
+}
+export const repReset = store => { try { store.removeItem(KEY_REP); } catch { /* nada */ } };
+
+// Examen guardado (para continuar donde se quedó).
+export const examGet = store => read(store, KEY_EXAM, { results: {} });
+export const examSet = (store, v) => write(store, KEY_EXAM, v);
+export const examReset = store => { try { store.removeItem(KEY_EXAM); } catch { /* nada */ } };
+
+// Mejor asignación rol→tarea: prueba todas las permutaciones (6! = 720) y maximiza la suma de puntajes.
+export function bestAssignment(scores, tasks = TASKS) {
+  const roles = ROLE_IDS; let best = null, bestSum = -Infinity;
+  const perm = (arr, k = 0) => {
+    if (k === arr.length) {
+      const sum = roles.reduce((t, r, i) => t + (scores[arr[i]]?.[r] ?? 0), 0);
+      if (sum > bestSum) { bestSum = sum; best = arr.slice(); }
+      return;
+    }
+    for (let i = k; i < arr.length; i++) { [arr[k], arr[i]] = [arr[i], arr[k]]; perm(arr, k + 1); [arr[k], arr[i]] = [arr[i], arr[k]]; }
+  };
+  const pool = tasks.slice(0, roles.length);
+  if (pool.length < roles.length) return null;
+  perm(pool.slice());
+  return Object.fromEntries(roles.map((r, i) => [r, best[i]]));
+}

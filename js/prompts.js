@@ -261,11 +261,11 @@ export const CALIB_FIX = `Recibes el CASO y el DIAGNÓSTICO DIFERENCIAL de un an
 {"probabilidades": [{"entidad": "nombre exacto como aparece en la tabla", "pct": 55, "coexiste": false, "razon": "una frase"}]}`;
 
 // Función de cada revisor en el consejo: mismos modelos gratuitos, tareas distintas (menos duplicación, más cobertura).
-export const ROLES = {
-  verify: ["Integridad de datos", "Tu función: integridad de datos. Prioriza dato_inventado, contradice_calculo y lo no reportado presentado como ausente (\"sin fiebre\" sin dato)."],
-  council_b: ["Seguridad clínica", "Tu función: seguridad clínica. Prioriza omision_peligrosa (urgencias, complicaciones como colangitis o cetoacidosis), descartes sin dato y contradice_contexto."],
-  council_c: ["Evidencia", "Tu función: evidencia. Prioriza cita_desviada (compara cada [PMID] con su resumen) y recomendaciones presentadas como establecidas sin respaldo."],
-  council_d: ["Farmacología", "Tu función: farmacología. Prioriza dosis_sin_verificar, contraindicacion e interacciones; revisa cada fármaco contra la TFGe, la edad y las pruebas pendientes."],
-  council_e: ["Diagnóstico", "Tu función: diagnóstico. Prioriza termino_incorrecto, coherencia del diferencial y omision_peligrosa de un diagnóstico grave y tratable."],
-  council_f: ["Decisión", "Tu función: decisión. Prioriza el orden del plan (lo urgente y tratable primero), pruebas que no cambian la conducta y tratamientos de lo no confirmado (recomendacion_debil)."],
+export const ROLES = { // por función; qué modelo la cumple lo decide roles.js (examen de revisores o suposición inicial)
+  integridad: ["Integridad de datos", "Tu función: integridad de datos. Prioriza dato_inventado, contradice_calculo y lo no reportado presentado como ausente (\"sin fiebre\" sin dato)."],
+  seguridad: ["Seguridad clínica", "Tu función: seguridad clínica. Prioriza omision_peligrosa (urgencias, complicaciones como colangitis o cetoacidosis), descartes sin dato y contradice_contexto."],
+  evidencia: ["Evidencia", "Tu función: evidencia. Prioriza cita_desviada (compara cada [PMID] con su resumen) y recomendaciones presentadas como establecidas sin respaldo."],
+  farmacologia: ["Farmacología", "Tu función: farmacología. Prioriza dosis_sin_verificar, contraindicacion e interacciones; revisa cada fármaco contra la TFGe, la edad y las pruebas pendientes."],
+  diagnostico: ["Diagnóstico", "Tu función: diagnóstico. Prioriza termino_incorrecto, coherencia del diferencial y omision_peligrosa de un diagnóstico grave y tratable."],
+  decision: ["Decisión", "Tu función: decisión. Prioriza el orden del plan (lo urgente y tratable primero), pruebas que no cambian la conducta y tratamientos de lo no confirmado (recomendacion_debil)."],
 };
