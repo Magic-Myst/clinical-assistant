@@ -710,6 +710,23 @@ await t("Consejo por funciones: seis roles distintos", () => {
   assert.match(PR.VERIFY, /omision_peligrosa/); assert.match(PR.VERIFY, /contraindicacion/);
 });
 
+console.log("Versión 3.9: correcciones sobre el resultado real de la 3.8");
+const V38 = readFileSync(new URL("./fixtures-analisis-v38.md", import.meta.url), "utf8");
+await t("Candado sobre el plan real: retira glargina 10 U y lispro 4 U; no confunde 180 mg/dL con una dosis; respeta lo ya marcado", () => {
+  const d = doseLock(V38, "metformina 850 mg c/12 h, glimepirida 4 mg/día");
+  assert.match(d.text, /glargina dosis por definir/); assert.match(d.text, /lispro dosis por definir/);
+  assert.match(d.text, /140‑180 mg\/dL \(verificar en guía\/IPP\)\./); assert.ok(!/140‑dosis/.test(d.text));
+  assert.match(d.text, /0\.1 U\/kg h⁻¹ \(verificar/); assert.ok(!/mg c\/12 h \(verificar en guía\/IPP\) mg c\/12 h/.test(d.text));
+  assert.match(d.text, /1500‑2000 mL\/día \(verificar/);
+});
+await t("Seguridad sobre el plan real: no inserta la ruta de persistencia tras una gasometría; no rompe la tabla; limpia citas vacías", () => {
+  const r = safetyFixes(V38, { caseText: "Glucosa 342 mg/dL. Cetonuria negativa.", alert: true, missing: 5 });
+  const lines = r.text.split("\n"); const i = lines.findIndex(l => /gasometría y β‑hidroxibutirato normales/.test(l));
+  assert.ok(!/persiste la sospecha/.test(lines[i + 1]), lines[i + 1]);
+  const row = lines.find(l => /^\| Cetoacidosis/.test(l)); assert.equal((row.match(/\|/g) || []).length, 6, row);
+  assert.ok(!/PMID N1|cita de referencia/.test(r.text)); assert.match(r.text, /sin cita verificable/);
+});
+
 console.log("Sintaxis");
 await t("Todos los archivos de la página y el Worker se pueden cargar (sin errores de sintaxis)", async () => {
   const { execFileSync } = await import("node:child_process");

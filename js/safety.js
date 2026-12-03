@@ -47,7 +47,7 @@ function ketoacidosis(lines, caseF, log) {
   const ketoData = /\bph\b|bicarbonato|hco3|hidroxibutirato|cetonas? (?:en )?(?:sangre|sericas?|capilares?)|cetonemia|brecha anionica|anion gap/.test(caseF);
   if (ketoData) return lines;
   return lines.map((line, i) => {
-    if (sectionOf(lines, i) === 8 || !/cetoacidosis|\bCAD\b/i.test(line)) return line;
+    if (sectionOf(lines, i) === 8 || !/cetoacidosis|\bCAD\b/i.test(line) || (line.match(/\|/g) || []).length >= 3) return line; // las filas de tabla no se tocan
     if (!inDiscard(lines, i) && !/descart|no hay|sin evidencia|excluid|no cumple|no presenta|ausencia/i.test(line)) return line;
     const fixed = /^\s*[-*•]?\s*(?:\*\*)?(?:descartad[oa]s?:?\s*)?(?:la\s+)?cetoacidosis/i.test(line) || inDiscard(lines, i)
       ? line.replace(/^(\s*[-*•]?\s*).*$/, "$1No descartada aún: cetoacidosis diabética. Faltan pH, bicarbonato y cetonas en sangre (β-hidroxibutirato); la cetonuria negativa no basta.")
@@ -81,7 +81,8 @@ function persistence(lines, log) {
     out.push(lines[i]);
     if (sectionOf(lines, i) !== 6) continue;
     const l = lines[i];
-    if (!/\bSI\b|\bsi\b/.test(l) || !/(sin masa|negativ|normal|no muestra|no concluyente|sin lesi[oó]n|no se observa)/i.test(l)) continue;
+    if (!/\bSI\b|\bsi\b/i.test(l) || !/(sin masa|negativ|normal|no muestra|no concluyente|sin lesi[oó]n|no se observa)/i.test(l)) continue;
+    if (!/\b(TC|tomograf\w*|imagen|resonancia|RM|RMN|ecograf\w*|ultrason\w*|USG|ecoendoscop\w*)\b/i.test(l)) continue; // solo tras una prueba de imagen
     const near = [l, lines[i + 1] || "", lines[i + 2] || ""].join(" ");
     if (/ecoendoscop|\bUSE\b|\bEUS\b|resonancia|\bRM\b|\bRMN\b|CPRM|colangiorresonancia|MRCP|persist/i.test(near)) continue;
     const indent = (l.match(/^\s*/) || [""])[0] + "   ";
@@ -129,9 +130,18 @@ function threeAxes(lines, { alert, missing }, log) {
   return out;
 }
 
+// Citas sin número ("PMID N1", "(cita de referencia)"): no son citas; se dice que no hay cita verificable.
+function emptyCites(lines, log) {
+  return lines.map(l => {
+    const f = l.replace(/\(\s*PMID\s*(?:N[0-3])?\s*\)|\bPMID\s+N[0-3]\b(?!\s*:?\s*\d)/g, "(sin cita verificable)").replace(/\s*\((?:cita de referencia|referencia|ver referencia)\)/gi, "");
+    if (f !== l) log.push({ tipo: "cita_vacia", antes: l.trim().slice(0, 160), despues: f.trim().slice(0, 160) });
+    return f;
+  });
+}
+
 export function safetyFixes(analysis, { caseText = "", alert = false, missing = 0 } = {}) {
   const caseF = fold(caseText); const log = [];
-  let lines = String(analysis).split("\n");
+  let lines = emptyCites(String(analysis).split("\n"), log);
   lines = unknownNotAbsent(lines, caseF, log);
   lines = ketoacidosis(lines, caseF, log);
   lines = noPrematureChemo(lines, caseF, log);

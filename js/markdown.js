@@ -27,7 +27,7 @@ function inline(s) {
   h = h.replace(/⟦P:(\d+)⟧/g, '<a class="cite" href="https://pubmed.ncbi.nlm.nih.gov/$1/" target="_blank" rel="noopener">PMID $1</a>');
   h = h.replace(/⟦N:(NCT\d+)⟧/g, '<a class="cite" href="https://clinicaltrials.gov/study/$1" target="_blank" rel="noopener">$1</a>');
   h = h.replace(/⟦FIX⟧([\s\S]*?)⟦\/FIX⟧/g, '<mark class="fix" title="Corregido por la revisión automática">$1</mark>');
-  h = h.replace(/⟦DEL⟧/g, '<mark class="fix del" title="Frase eliminada por la revisión automática">[eliminado por la revisión]</mark>');
+  h = h.replace(/⟦DEL⟧/g, '<mark class="fix del" title="Frase retirada por la revisión automática; el detalle está en la auditoría">[frase retirada; ver auditoría]</mark>');
   h = h.replace(/⟦X⟧/g, '<span class="cite-bad" title="La IA citó una referencia que no estaba en la búsqueda; se eliminó">⚠ cita no verificable eliminada</span>');
   return h;
 }

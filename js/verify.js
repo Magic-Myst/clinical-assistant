@@ -225,8 +225,8 @@ export function isPatientClaim(p, analysis = "") {
 // Candado de dosis y metas numéricas (regla del skill: "look up, don't guess").
 // En junta, plan y curso esperado, toda dosis o meta con número que no tenga cita (PMID / ficha) ni marca de
 // verificación recibe "(verificar en guía/IPP)". Se respetan los datos que ya venían en el caso.
-const DOSE = /\b(?:\d{1,3}(?:[ ,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:mg|mcg|µg|g|UI|U|unidades)(?:\s*\/\s*(?:kg|d[ií]a|h))?(?:\s*(?:c\/\s*\d+\s*h|cada\s+\d+\s*h(?:oras)?|al\s+d[ií]a|\/d[ií]a|diarios?))?\b/gi;
-const TARGET = /\b\d+(?:[.,]\d+)?\s*[‐‑‒–—-]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%)(?:\s*\([^)]{0,30}\))?/gi;
+const DOSE = /\b(?:\d{1,3}(?:[ ,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:mg|mcg|µg|g|UI|U|unidades)(?!\s*\/\s*(?:dL|L|mL)\b)(?:\s*\/\s*(?:kg|d[ií]a|h))?(?:\s*(?:c\/\s*\d+\s*h|cada\s+\d+\s*h(?:oras)?|al\s+d[ií]a|\/d[ií]a|diarios?))?\b/gi;
+const TARGET = /\b\d+(?:[.,]\d+)?\s*[‐‑‒–—-]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%|mL(?:\/(?:d[ií]a|h|kg))?)(?:\s*\((?!verificar)[^)]{0,30}\))?/gi;
 // Umbral con comparador ("< 180 mg/dL", "≥ 1.2 g/kg/día"): solo en líneas de metas, objetivos o umbrales de acción.
 const COMP = /[<>≤≥]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%|g\/kg(?:\/d[ií]a)?|kcal\/kg(?:\/d[ií]a)?)/gi;
 const TARGET_LINE = /\b(metas?|objetivos?|mantener|umbral(?:es)?|rango|alarma|si\s+\w+\s*[<>≤≥])|→|->|prote[ií]na|kcal/i;
@@ -239,12 +239,16 @@ export function doseLock(analysis, caseText = "") {
     // Subtítulo "Metas" o "Monitoreo y umbrales": sus renglones son metas aunque no lo repitan.
     if (/^\s*(?:\*\*)?\s*(metas?|objetivos?|monitoreo(?: y umbrales)?(?: de acci[oó]n)?|umbrales)\b[^.\n]{0,40}$/i.test(line)) targets = true;
     else if (/^\s*(?:\*\*)?[A-ZÁÉÍÓÚ][^\d|→]{2,40}(?:\*\*)?:?\s*$/.test(line) && !/metas?|umbral|monitoreo/i.test(line)) targets = false;
-    if (![5, 6, 7].includes(sec) || /verificar en gu[ií]a|PMID|ficha (?:FDA|oficial)/i.test(line)) { out.push(line); continue; }
-    let l = line;
+    if (![5, 6, 7].includes(sec)) { out.push(line); continue; }
+    // Basura de correcciones encimadas: "850 mg c/12 h (verificar en guía/IPP) mg c/12 h" → una sola vez.
+    let l = line.replace(/(\d+(?:[.,]\d+)?\s*(mg|U|UI|mcg|g)\b(?:\s*c\/\s*\d+\s*h)?)\s*\(verificar en gu[ií]a\/IPP\)\s*\2\b(?:\s*c\/\s*\d+\s*h)?/gi, "$1 (verificar en guía/IPP)");
+    const cleaned = l;
     const marks = [];
     const res = [TARGET, DOSE, ...(targets || TARGET_LINE.test(line) ? [COMP] : [])];
-    for (const re of res) for (const m of line.matchAll(re)) {
-      const ctx = line.slice(Math.max(0, m.index - 40), m.index).toLowerCase();
+    for (const re of res) for (const m of cleaned.matchAll(re)) {
+      // Exenta solo si esa cifra ya trae su marca o su cita inmediatamente después (no por estar en la misma línea).
+      if (/^[^;,\n]{0,12}?(?:\(verificar en gu[ií]a|\[?PMID|\(ficha)/i.test(cleaned.slice(m.index + m[0].length, m.index + m[0].length + 60))) continue;
+      const ctx = cleaned.slice(Math.max(0, m.index - 40), m.index).toLowerCase();
       if (re === DOSE && !/(iniciar|inicio|dosis|reducir|reduce|aumentar|subir|bajar|ajustar|administrar|añadir|agregar|aplicar|usar|indicar|dar|a\s*$|con\s*$|insulina|metformina|lispro|aspart|glulisina|glargina|detemir|degludec|nph|regular|\w+(ina|ida|ol|an|il|ona|ato)\s*$)/i.test(ctx)) continue;
       // Dato del propio caso: la misma cifra con su unidad ya está en el caso (850 mg no cubre 50 mg),
       // y en una dosis, además, sin verbo de cambio (reducir a 500 mg es una indicación nueva).

@@ -205,6 +205,13 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.9
+- Correcciones a partir del resultado real de la 3.8. Los datos críticos faltantes se piden en paralelo y ya no son la raíz del árbol: la próxima decisión es la prueba de la hipótesis prioritaria.
+- La ruta "si persiste la sospecha" solo se agrega tras una prueba de imagen, y la regla de cetoacidosis ya no modifica las filas de tabla.
+- Candado de dosis por cifra y no por línea: retira la glargina y la lispro sin respaldo, no confunde mg/dL con una dosis, respeta las cifras ya marcadas, limpia repeticiones y marca los volúmenes de líquidos.
+- Las citas vacías ("PMID N1", "cita de referencia") se reemplazan por "sin cita verificable".
+- Resumen: la probabilidad se lee solo de su columna, "Problemas activos" muestra problemas clínicos y no motivos de búsqueda, y "Pedir ya, en paralelo" se separa de la prueba diagnóstica.
+
 ### 3.8: seguridad clínica (a partir de la auditoría externa)
 - **Sin porcentajes inventados:** el diferencial usa probabilidad relativa (Más probable / Posible / Menos probable). Solo hay % cuando la página lo calcula con Bayes desde un estudio citado. La confianza global va en tres ejes, calculados por la página: necesidad de investigar, confirmación diagnóstica y suficiencia de datos.
 - **Desconocido ≠ ausente:** "sin fiebre" sin dato en el caso se convierte en "fiebre no reportada", y un descarte que se apoyaba en eso se reabre.

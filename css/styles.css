@@ -404,3 +404,5 @@ details.fold > :not(summary) { margin-left: var(--space-lg); margin-right: var(-
 details.fold > summary:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { details.fold > summary::after { transition: none; } }
 .resumen li::first-letter, .res-next p::first-letter { text-transform: uppercase; }
+.res-next .res-now { margin-top: var(--space-2xs); font-size: var(--text-md); font-weight: 400; color: var(--color-ink); }
+.res-crit li::first-letter { text-transform: none; } /* "pH", "TP/INR": respetar mayúsculas y minúsculas */

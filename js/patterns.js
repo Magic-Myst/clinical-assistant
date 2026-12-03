@@ -91,3 +91,9 @@ export function patternSearches(text) {
 export function patternKeyTest(text) {
   return (patternSearches(text).find(p => p.prueba) || {}).prueba || null;
 }
+
+// Problema clínico que representa cada patrón (para el resumen); vacío = mismo problema que otro patrón.
+export const PROBLEM = { "dm-pancreas": "Diabetes que empeora con pérdida de peso", "colestasis-masa": "Colestasis con pérdida de peso o dolor epigástrico",
+  colestasis: "", ada: "Diabetes descontrolada", insulina: "", "cad-ehh": "Posible crisis hiperglucémica", peso: "Pérdida de peso involuntaria",
+  masld: "Hígado graso metabólico", "erc-dm": "Enfermedad renal con diabetes", pancreatitis: "Pancreatitis o lipasa elevada",
+  "su-anciano": "Sulfonilurea en adulto mayor: riesgo de hipoglucemia", lipidos: "Dislipidemia en diabetes" };

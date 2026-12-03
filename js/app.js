@@ -1,16 +1,16 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.8";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.8";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.8";
-import * as P from "./prompts.js?v=3.8";
-import { deidentify } from "./deid.js?v=3.8";
-import { NOT_EXPERIMENTAL, patternSearches, patternKeyTest } from "./patterns.js?v=3.8";
-import { safetyFixes } from "./safety.js?v=3.8";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.8";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.8";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.8";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.8";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.8";
-import { shrinkImage } from "./images.js?v=3.8";
+import { loadSettings, saveSettings } from "./config.js?v=3.9";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.9";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.9";
+import * as P from "./prompts.js?v=3.9";
+import { deidentify } from "./deid.js?v=3.9";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.9";
+import { safetyFixes } from "./safety.js?v=3.9";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.9";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.9";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.9";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.9";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.9";
+import { shrinkImage } from "./images.js?v=3.9";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -382,19 +382,25 @@ function summaryHTML({ text, calcs, crit, pat, st, cap, rv }) {
     ...String(calcs || "").split("\n").filter(l => /ALERTA de patrón/.test(l)).map(l => l.replace(/^-\s*/, "").replace(/^ALERTA de patrón:\s*/, "")),
     ...crit.filter(c => c.clave === "cad").map(() => "Cetoacidosis no descartada: faltan pH, bicarbonato y cetonas en sangre."),
   ];
-  const decision = clean((text.match(/DECISI[ÓO]N:\s*([^\n]+)/i) || [, ""])[1]).replace(/\s*→\s*$/, "");
+  const decisionTree = clean((text.match(/DECISI[ÓO]N:\s*([^\n]+)/i) || [, ""])[1]).replace(/\s*→\s*$/, "");
   const ddx = sec(3).split("\n").filter(l => (l.match(/\|/g) || []).length >= 3 && !/^\s*\|?\s*:?-{2,}/.test(l) && !/^\s*\|?\s*entidad\b/i.test(l))
-    .map(l => { const c = l.split("|").map(x => clean(x)).filter(Boolean); const p = c.find(x => /m[aá]s probable|posible|menos probable|igual de probable/i.test(x)) || ""; return { ent: c[0], p, test: c[3] || "" }; })
+    .map(l => { const c = l.split("|").map(x => clean(x)).filter(Boolean); const p = c.slice(1).reverse().find(x => /^(m[aá]s probable|posible|menos probable|igual de probable)/i.test(x)) || ""; return { ent: c[0], p, test: c[3] || "" }; })
     .filter(x => x.ent).slice(0, 5);
   const axes = clean((sec(9).split("\n").find(l => /Necesidad de investigar|Confianza/i.test(l)) || ""));
   const voters = (rv.panel || []).filter(x => x.ok).length, total = (rv.panel || []).length;
   const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
   return `<section class="resumen" aria-labelledby="res-h"><h2 id="res-h">Resumen para decidir</h2>
     ${alerts.length ? `<div class="res-alert" role="note"><h3>Alertas</h3><ul>${li(alerts)}</ul></div>` : ""}
-    ${pat.length ? `<div class="res-block"><h3>Problemas activos que detectó la página</h3><ul>${li([...new Set(pat.map(p => p.motivo))])}</ul></div>` : ""}
-    ${decision ? `<div class="res-block res-next"><h3>Próxima decisión</h3><p>${esc(decision)}</p></div>` : ""}
+    ${pat.length ? `<div class="res-block"><h3>Problemas activos que detectó la página</h3><ul>${li([...new Set(pat.map(p => PROBLEM[p.id] ?? p.motivo).filter(Boolean))])}</ul></div>` : ""}
+    ${(() => { // La decisión diagnóstica es la prueba de la hipótesis prioritaria; los datos críticos se piden ya, en paralelo.
+      const top = ddx.find(d => /descartar primero/i.test(d.p)) || ddx.find(d => /m[aá]s probable/i.test(d.p)) || ddx[0];
+      const lc = t => /^[A-ZÁÉÍÓÚ][a-záéíóúñ]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t; // "Adenocarcinoma" → "adenocarcinoma"; siglas intactas
+      const main = top && top.test ? `${top.test} (para ${lc(top.ent)})` : decisionTree;
+      const now = crit.map(c => c.dato.split(/[(,]/)[0].trim());
+      return main || now.length ? `<div class="res-block res-next"><h3>Próxima decisión</h3>${main ? `<p>${esc(main)}</p>` : ""}${now.length ? `<p class="res-now">Pedir ya, en paralelo: ${esc(now.join("; "))}.</p>` : ""}</div>` : "";
+    })()}
     ${ddx.length ? `<div class="res-block"><h3>Diagnóstico diferencial</h3><ol class="res-ddx">${ddx.map(d => `<li><strong>${esc(d.ent)}</strong>${d.p ? `: ${esc(d.p)}` : ""}${d.test ? `<span class="res-test">Prueba que lo separa: ${esc(d.test)}</span>` : ""}</li>`).join("")}</ol></div>` : ""}
-    ${crit.length ? `<div class="res-block"><h3>Datos críticos que faltan</h3><ul>${crit.map(c => `<li><strong>${esc(c.dato)}</strong>. ${esc(c.por_que)}</li>`).join("")}</ul></div>` : ""}
+    ${crit.length ? `<div class="res-block res-crit"><h3>Datos críticos que faltan</h3><ul>${crit.map(c => `<li><strong>${esc(c.dato)}</strong>. ${esc(c.por_que)}</li>`).join("")}</ul></div>` : ""}
     ${axes ? `<div class="res-block"><h3>Confianza del análisis</h3><ul class="res-axes">${axes.split("|").map(x => x.trim()).filter(x => /:/.test(x) && !/^Base/i.test(x)).map(x => { const [k, ...v] = x.split(":"); return `<li><span>${esc(k.trim())}</span><strong>${esc(v.join(":").trim())}</strong></li>`; }).join("")}</ul></div>` : ""}
     <p class="res-quality">Revisión: ${total ? `${voters} de ${total} revisores` : "sin consejo"}${rv.pending.length ? `; ${plural(rv.pending.length, "punto", "puntos")} por verificar en la auditoría` : ""}${cap.level !== "full" ? "; capacidad reducida, ver aviso" : ""}.</p>
   </section>`;
