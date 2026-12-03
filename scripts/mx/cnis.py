@@ -128,7 +128,7 @@ def parse(pdf_path, fuente, pages=None):
                 if NAME.match(t) and not CLAVE.search(t) and re.search(r"[A-ZÁÉÍÓÚÑ]{4}", t) and not re.search(r"[a-záéíóúñ]", t):
                     if section == "tabla" and cur and bounds and ln["x0"] > bounds[0]:
                         pass  # palabra en mayúsculas dentro de la tabla (TABLETA, SOLUCIÓN INYECTABLE): es descripción
-                    else:
+                    elif not re.match(r"^GRUPO\b", t):
                         pending_name = t.strip(" .")
                         continue
                 if not cur:
@@ -152,7 +152,7 @@ def parse(pdf_path, fuente, pages=None):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    fuente = a[a.index("--fuente") + 1] if "--fuente" in a else "CNIS 2025 (DOF 26/04/2025)"
+    fuente = {"doc": a[a.index("--fuente") + 1] if "--fuente" in a else "CNIS 2025 (DOF 26/04/2025)"}
     pages = tuple(int(x) for x in a[a.index("--paginas") + 1].split("-")) if "--paginas" in a else None
     meds = parse(a[0], fuente, pages)
     json.dump(meds, open(a[1], "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))

@@ -1,41 +1,45 @@
-# Exploración: qué pide el Visor de COFEPRIS al buscar (con un navegador real).
-import asyncio, json, re
+# Exploración: qué pide el Visor de COFEPRIS al buscar (con un navegador real) y qué devuelve.
+import asyncio, re, json
 from playwright.async_api import async_playwright
 B = "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/"
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(); pg = await b.new_page()
-        reqs = []
-        pg.on("request", lambda r: reqs.append((r.method, r.url, (r.post_data or "")[:3000], dict(r.headers))) if r.method == "POST" else None)
-        await pg.goto(B, timeout=90000)
-        await pg.select_option("#ContentPlaceHolder1_DropDownList1", "4")
-        await pg.wait_for_timeout(5000)
-        html = await pg.content()
-        print("INPUTS:", re.findall(r'<(?:input|button)[^>]*(?:type="(?:text|submit|button)"|<button)[^>]*>', html)[:10])
-        for m in re.findall(r'<input[^>]+>', html):
-            if 'hidden' not in m: print("  ", m[:300])
-        for m in re.findall(r'<button[^>]*>[\s\S]{0,80}?</button>', html): print("  BTN", m[:200])
-        txt = [i for i in await pg.query_selector_all("input[type=text]")]
-        if txt:
-            await txt[0].fill("JARDIANCE")
-            sub = await pg.query_selector("input[type=submit], button[id*=Buscar], input[value*=uscar]")
-            if sub: await sub.click()
-            else: await txt[0].press("Enter")
-            await pg.wait_for_timeout(9000)
-            body = await pg.inner_text("form")
-            print("RESULTADO:", re.sub(r"\s+", " ", body)[:3000])
-            for t in await pg.query_selector_all("table"):
-                rows = await t.query_selector_all("tr")
-                for r in rows[:6]: print("  FILA", re.sub(r"\s+", " ", await r.inner_text())[:300])
-            # detalle del primer resultado, si hay enlace o botón
-            links = await pg.query_selector_all("table a, table input[type=image], table input[type=submit]")
-            print("ENLACES EN TABLA:", len(links))
-            if links:
-                await links[0].click(); await pg.wait_for_timeout(8000)
-                print("DETALLE:", re.sub(r"\s+", " ", await pg.inner_text("body"))[:3000])
-                fr = await pg.query_selector("iframe"); 
-                if fr: print("IFRAME src:", await fr.get_attribute("src"))
-        for m, u, d, h in reqs[:6]:
-            print("\nPOST", u, "\nHEADERS", {k: v for k, v in h.items() if k.lower() in ("x-microsoftajax", "content-type", "x-requested-with")}, "\nDATA", re.sub(r"__VIEWSTATE=[^&]+", "__VIEWSTATE=…", re.sub(r"__EVENTVALIDATION=[^&]+", "__EVENTVALIDATION=…", d))[:1500])
+        b = await p.chromium.launch()
+        pg = await b.new_page(user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36")
+        posts = []
+        async def on_resp(r):
+            if r.request.method == "POST":
+                try: body = await r.text()
+                except Exception: body = ""
+                posts.append({"url": r.url, "req": r.request.post_data or "", "headers": {k: v for k, v in r.request.headers.items() if k.lower() in ("x-microsoftajax", "content-type", "x-requested-with")}, "status": r.status, "resp": body})
+        pg.on("response", lambda r: asyncio.ensure_future(on_resp(r)))
+        await pg.goto(B, timeout=120000, wait_until="networkidle")
+        await pg.evaluate("""() => { const s = document.getElementById('ContentPlaceHolder1_DropDownList1'); s.value = '4'; s.dispatchEvent(new Event('change', {bubbles: true})); }""")
+        await pg.wait_for_timeout(8000)
+        up = await pg.inner_html("#ContentPlaceHolder1_UpdatePanel1")
+        open("muestras/cofepris-opcion4.html", "w").write(up)
+        print("CAMPOS:", re.findall(r'<(?:input|button|select)[^>]*>', up)[:12])
+        tb = await pg.query_selector("#ContentPlaceHolder1_UpdatePanel1 input[type=text]")
+        if tb:
+            await tb.fill("JARDIANCE")
+            btn = await pg.query_selector("#ContentPlaceHolder1_UpdatePanel1 input[type=submit], #ContentPlaceHolder1_UpdatePanel1 button, #ContentPlaceHolder1_UpdatePanel1 a[href*=doPostBack]")
+            if btn: await btn.click()
+            else: await tb.press("Enter")
+            await pg.wait_for_timeout(12000)
+            res = await pg.inner_html("#ContentPlaceHolder1_UpdatePanel1")
+            open("muestras/cofepris-resultado.html", "w").write(res)
+            print("RESULTADO:", re.sub(r"\s+", " ", await pg.inner_text("#ContentPlaceHolder1_UpdatePanel1"))[:3000])
+            await pg.screenshot(path="muestras/cofepris-resultado.png", full_page=True)
+            det = await pg.query_selector("#ContentPlaceHolder1_UpdatePanel1 table a, #ContentPlaceHolder1_UpdatePanel1 table input[type=image], #ContentPlaceHolder1_UpdatePanel1 table input[type=submit], #ContentPlaceHolder1_UpdatePanel1 table button")
+            if det:
+                await det.click(); await pg.wait_for_timeout(10000)
+                fr = pg.frame_locator("#ContentPlaceHolder1_idiframe1")
+                src = await pg.get_attribute("#ContentPlaceHolder1_idiframe1", "src")
+                print("IFRAME:", src)
+                try: print("DETALLE:", re.sub(r"\s+", " ", await fr.locator("body").inner_text())[:3000])
+                except Exception as e: print("sin detalle", e)
+                await pg.screenshot(path="muestras/cofepris-detalle.png", full_page=True)
+        json.dump(posts, open("muestras/cofepris-posts.json", "w"), ensure_ascii=False, indent=1)
+        for x in posts: print("POST", x["url"], x["status"], x["headers"], len(x["req"]), len(x["resp"]))
         await b.close()
 asyncio.run(main())

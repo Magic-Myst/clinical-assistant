@@ -1,0 +1,26 @@
+name: Actualizar Vademécum de México (CNIS del DOF)
+on:
+  schedule:
+    - cron: "37 11 * * 1"   # cada lunes, 5:37 a. m. hora del centro de México
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: { group: vademecum, cancel-in-progress: false }
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q pdfplumber requests beautifulsoup4
+      - name: Revisar el DOF y armar el Vademécum
+        run: python3 scripts/mx/build.py
+      - name: Publicar si cambió
+        run: |
+          git config user.name "Magic-Myst"; git config user.email "Magic-Myst@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then echo "Sin cambios en el Compendio."; exit 0; fi
+          git commit -qm "Vademécum: Compendio Nacional de Insumos al día ($(date -u +%F))"
+          git pull -q --rebase origin main && git push -q origin HEAD:main
