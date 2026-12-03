@@ -13,6 +13,10 @@ Página web de apoyo a la decisión clínica para medicina interna, basada en el
 | 🆕 **Novedades** | Publicaciones de los últimos 2 años, ensayos reclutando y preprints (marcados como N3). | No (el resumen sí) |
 | 🧮 **Calculadoras** | Síndrome metabólico, IMC/cintura-talla, HOMA-IR, TyG, FINDRISC, TFGe CKD-EPI 2021 + KDIGO, FIB-4, MELD-Na, Child-Pugh, CHA₂DS₂-VA(Sc), HAS-BLED, Wells TEP/TVP, CURB-65, qSOFA, y una calculadora de Bayes que indica si una prueba cambia la decisión. | No |
 
+### Novedades de la versión 3.2: nuevo diseño y aviso de capacidad
+- **Rediseño completo:** sistema visual de herramienta clínica (fondo gris frío, hojas blancas, IBM Plex Sans y Familjen Grotesk, un solo azul para la acción principal), barra superior con íconos, hoja del caso con lista de verificación al lado, pasos con su estado y reporte con ficha y tablas regladas. Todo el funcionamiento se conserva.
+- **Aviso de capacidad:** cada resultado dice al inicio si se hizo con todos los modelos previstos o con capacidad reducida o baja (por ejemplo, "Respondieron 4 de 6 revisores" o "lo redactó un modelo de respaldo"), con la recomendación de tomarlo con más cautela y repetirlo más tarde.
+
 ### Novedades de la versión 3.1: memoria de respuestas
 - Una consulta idéntica a la IA (mismo paso, mismo texto del caso, mismas imágenes) reutiliza durante 24 h la respuesta ya obtenida. Repetir un análisis sin cambios no gasta consultas, y si un paso falló solo se vuelve a pedir ese paso. Cualquier cambio en el caso cambia la consulta y se pide de nuevo. La ficha dice cuántas consultas fueron nuevas y cuántas reutilizadas; en Ajustes se puede borrar la memoria.
 

@@ -34,9 +34,11 @@ function busy(btn, on, label) {
 const waitText = secs => secs ? `Límite gratuito: esperando ${secs} s` : "Reintentando…";
 
 function stepper(ol, labels) {
-  ol.hidden = false; ol.innerHTML = labels.map(l => `<li>${esc(l)}</li>`).join("");
+  ol.hidden = false; ol.innerHTML = labels.map(l => `<li><span class="st-name">${esc(l)}</span></li>`).join("");
   const items = [...ol.children];
-  const set = (i, cls, extra) => { items[i].className = cls; items[i].textContent = labels[i] + (extra ? ": " + extra : ""); };
+  // Nombre del paso y, debajo, su resultado; los ": " quedan en el texto para lectores de pantalla y para copiar.
+  const set = (i, cls, extra) => { items[i].className = cls;
+    items[i].innerHTML = `<span class="st-name">${esc(labels[i])}</span>${extra ? `<span class="st-sep">: </span><span class="st-note">${esc(extra)}</span>` : ""}`; };
   return {
     start: (i, extra) => set(i, "doing", extra), done: (i, extra) => set(i, "done", extra),
     fail: (i, msg) => set(i, "fail", msg), skip: (i, msg) => set(i, "skip", msg), note: (i, msg) => set(i, "doing", msg),
@@ -298,6 +300,26 @@ function analysisHTML(content, articles, trials) {
   let h = renderMarkdown(gate.md);
   if (gate.removed.length) h += `<div class="notice warn">La IA mencionó ${gate.removed.length === 1 ? "una referencia que no estaba" : gate.removed.length + " referencias que no estaban"} en la búsqueda (${esc(gate.removed.join(", "))}); se ${gate.removed.length === 1 ? "eliminó porque no se pudo" : "eliminaron porque no se pudieron"} verificar.</div>`;
   return { html: h, gate };
+}
+// Aviso de capacidad: dice en números reales si este análisis se hizo con menos modelos de lo previsto
+// (límites gratuitos agotados, saturación), porque eso reduce su confiabilidad.
+const WEAK_WRITER = /@cf\/|openrouter\/free|lite|gpt-oss-20b|-mini|:free$/i;
+function capacity({ writer, fallbacks = [], rv = null, iv = null, extra = [] }) {
+  const facts = []; let score = 0;
+  if (writer && fallbacks.length) { facts.push(`El análisis lo redactó un modelo de respaldo (${writer}) porque no respondieron ${plural(fallbacks.length, "modelo previo", "modelos previos")}.`); score += WEAK_WRITER.test(writer) ? 2 : 1; }
+  if (rv) {
+    const total = (rv.panel || []).length, ok = (rv.panel || []).filter(x => x.ok).length;
+    if (total && ok < total) { facts.push(`Respondieron ${ok} de ${total} revisores del consejo.`); score += ok <= 2 ? 2 : 1; }
+  }
+  if (iv && !iv.ok) { facts.push("No se obtuvieron las voces independientes de la junta."); score += 1; }
+  for (const e of extra) { facts.push(e); score += 1; }
+  return { level: score === 0 ? "full" : score >= 3 ? "low" : "reduced", facts };
+}
+function capacityHTML(cap) {
+  if (cap.level === "full") return `<p class="capacity full">Capacidad completa: todos los modelos previstos respondieron.</p>`;
+  const title = cap.level === "low" ? "Análisis con capacidad baja" : "Análisis con capacidad reducida";
+  return `<section class="capacity ${cap.level}" role="note" aria-labelledby="cap-h"><h2 id="cap-h">${title}</h2><ul>${cap.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
+    <p>Tome este análisis con más cautela: lo revisaron menos modelos de lo previsto, así que es más probable que se haya pasado un error. Si puede esperar, repítalo más tarde: la página reutiliza lo que salió bien y solo vuelve a pedir lo que falló.</p></section>`;
 }
 const draftBanner = () => `<p class="draft-banner">Borrador de apoyo a la decisión para revisión del médico tratante, ${today()}.</p>`;
 
@@ -659,6 +681,9 @@ $("caso-btn").onclick = async () => {
     s.done(12, `${an.gate.used.length} citas verificadas${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}`);
 
     const count = k => forAI.filter(a => a.level === k).length;
+    const capExtra = [];
+    if (dr && !dr.ok) capExtra.push("La investigación profunda se activó pero no se completó.");
+    const cap = capacity({ writer: r2.model, fallbacks: r2.fallbacks || [], rv, iv, extra: capExtra });
     const ficha = `<dl class="ficha">
       <dt>Evidencia usada</dt><dd>${plural(forAI.length, "artículo", "artículos")}: ${plural(count("guia"), "guía", "guías")}, ${plural(count("ma"), "metaanálisis o revisión sistemática", "metaanálisis o revisiones sistemáticas")}, ${plural(count("eca"), "ensayo aleatorizado", "ensayos aleatorizados")}${sr.preguntas.length ? "; incluye segunda ronda" : ""}</dd>
       <dt>Ensayos reclutando</dt><dd>${trials.length}${trials.some(t => t.local) ? `, ${trials.filter(t => t.local).length} con sede en ${esc(countryName())}` : ""}</dd>
@@ -674,6 +699,7 @@ $("caso-btn").onclick = async () => {
       <dt>Criterio paliativo</dt><dd>${st.paliativo?.activado ? "activado: " + esc(st.paliativo.motivo || "") + ". Conviene plantear en paralelo el plan de confort." : "no activado" + (st.paliativo?.motivo ? ": " + esc(st.paliativo.motivo) : "")}</dd>
       <dt>Consejo de revisión</dt><dd>${councilLine(rv)}</dd>
       <dt>Citas</dt><dd>${an.gate.used.length} verificadas contra PubMed${an.gate.removed.length ? `, ${an.gate.removed.length} eliminadas` : ""}</dd>
+      <dt>Capacidad</dt><dd>${cap.level === "full" ? "completa" : (cap.level === "low" ? "baja: " : "reducida: ") + esc(cap.facts.join(" "))}</dd>
       <dt>Consultas a la IA</dt><dd>${plural(client.stats.calls, "nueva", "nuevas")}${client.stats.cached ? `, ${plural(client.stats.cached, "reutilizada", "reutilizadas")} de un análisis idéntico de las últimas 24 h` : ""}</dd>
       <dt>Modelos</dt><dd>${esc(r2.model)} redactó${(r2.fallbacks || []).length ? ` (antes no respondieron: ${esc(r2.fallbacks.map(f => f.split(":")[0] + " " + (f.match(/: (\d{3})/) || [])[1]).join("; "))})` : ""}${iv.ok ? "; " + esc(iv.model) + " dio las voces independientes" : ""}${(rv.panel || []).filter(x => x.ok).length ? "; revisaron " + esc(rv.panel.filter(x => x.ok).map(x => x.model).join(", ")) : ""}</dd></dl>`;
     const ktHTML = kt.ok ? `<h2>Prueba clave, calculada por la página</h2>
@@ -696,7 +722,7 @@ $("caso-btn").onclick = async () => {
     fbContext.caso = { modo: "caso", modelos: [r2.model, iv.model, ...(rv.panel || []).filter(x => x.ok).map(x => x.model)].filter(Boolean), caso: di.text.slice(0, 300), correcciones: rv.applied.length, pendientes: rv.pending.length };
     claudeCtx.caso = { caseText: di.text, calcs: calcsAll, memoText: memo, labelsText: lab.text, articles: forAI, analysis: cleanAnalysis, pending: rv.pending };
     out.hidden = false;
-    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${ficha}${memoHTML(memos)}${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
+    out.innerHTML = `<div id="caso-imprimible">${draftBanner()}${capacityHTML(cap)}${ficha}${memoHTML(memos)}${deepHTML(dr, triggers)}${voicesHTML(iv, forAI)}${an.html}${reviewHTML(rv)}${ktHTML}${labelsHTML(lab)}${ixModel}${calcHTML}${gradeHTML(forAI)}${preguntas}
       <details><summary><strong>Evidencia consultada: ${plural(ev.articles.length, "artículo", "artículos")} y ${plural(trials.length, "ensayo", "ensayos")}</strong></summary>
       ${evidenceListHTML(ev.articles, ev.retracted, "Artículos")}${ev.offTopic.length ? `<p class="log">Apartados por no mencionar los términos clave o por ser de otra población (embarazo, pediatría, animales): ${ev.offTopic.map(a => "PMID " + a.pmid).join(", ")}.</p>` : ""}${trials.length ? '<h2 class="group-title">Ensayos clínicos reclutando</h2>' + trials.map(trialHTML).join("") : ""}
       ${logHTML(ev.log, "generada por IA a partir del caso")}</details></div>${actionsHTML("caso-imprimible")}${claudeHTML("caso")}${feedbackHTML("caso")}`;
@@ -847,7 +873,7 @@ $("seg-btn").onclick = async () => {
     const rv = await reviewAnalysis(r.content, ctx, secs => { btn.textContent = waitText(secs); });
     const an = analysisHTML(rv.text, lastCase.forAI, lastCase.trials);
     out.hidden = false;
-    out.innerHTML = `<div id="seg-imprimible">${draftBanner()}${an.html}${reviewHTML(rv)}<p class="meta">Generado con ${esc(r.model)}.</p></div>${actionsHTML("seg-imprimible")}`;
+    out.innerHTML = `<div id="seg-imprimible">${draftBanner()}${capacityHTML(capacity({ writer: r.model, fallbacks: r.fallbacks || [], rv }))}${an.html}${reviewHTML(rv)}<p class="meta">Generado con ${esc(r.model)}.</p></div>${actionsHTML("seg-imprimible")}`;
     lastCase.analysis += "\n\nACTUALIZACIÓN:\n" + rv.text.replace(/⟦\/?FIX⟧|⟦DEL⟧/g, "");
     lastCase.ctx = ctx;
   } catch (e) { onAuthError(e); out.hidden = false; out.innerHTML = `<div class="notice alert">${esc(e.message)}</div>`; }
