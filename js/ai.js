@@ -130,7 +130,16 @@ export function createClient(getSettings, memory = createMemory()) {
     } catch { return { ok: false, reason: "sin-conexion" }; }
   }
 
-  return { stats, memory, getText, chat, complete, health, hasAI: () => !!base() };
+  async function usage() {
+    if (!base()) return { ok: false, reason: "sin-worker" };
+    try {
+      const r = await timed(`${base()}/api/usage`, { headers: headers() }, 10000);
+      if (r.status === 404) return { ok: false, reason: "version" };
+      return { ok: r.ok, ...(await r.json()) };
+    } catch { return { ok: false, reason: "sin-conexion" }; }
+  }
+
+  return { stats, memory, getText, chat, complete, health, usage, hasAI: () => !!base() };
 }
 
 // Une una respuesta cortada con su continuación. Si la continuación reinicia algo que ya estaba (un encabezado

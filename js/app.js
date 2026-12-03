@@ -1,19 +1,19 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.15";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.15";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.15";
-import * as P from "./prompts.js?v=3.15";
-import { deidentify } from "./deid.js?v=3.15";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.15";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.15";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.15";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.15";
-import { safetyFixes } from "./safety.js?v=3.15";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.15";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.15";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.15";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.15";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.15";
-import { shrinkImage } from "./images.js?v=3.15";
+import { loadSettings, saveSettings } from "./config.js?v=3.16";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.16";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.16";
+import * as P from "./prompts.js?v=3.16";
+import { deidentify } from "./deid.js?v=3.16";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.16";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.16";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.16";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.16";
+import { safetyFixes } from "./safety.js?v=3.16";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.16";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.16";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.16";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.16";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.16";
+import { shrinkImage } from "./images.js?v=3.16";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -319,7 +319,7 @@ async function reviewAnalysis(content, ctx, onWait) {
   }
   const panel = []; const seenModels = new Set(); const refuted = [];
   runs.forEach((r, i) => {
-    if (r.status !== "fulfilled") { onAuthError(r.reason); panel.push({ label: COUNCIL[i][1], ok: false, error: r.reason?.message || "sin respuesta" }); return; }
+    if (r.status !== "fulfilled") { onAuthError(r.reason); panel.push({ label: COUNCIL[i][1], task: COUNCIL[i][0], ok: false, error: r.reason?.message || "sin respuesta" }); return; }
     let probs = [];
     try { probs = (parseJSONLoose(r.value.content).problemas || []).filter(p => p && p.cita && findLoose(content, p.cita) !== -1)
       .filter(p => !(ctx.protect || []).some(x => findLoose(x, p.cita) !== -1)).filter(p => isPatientClaim(p, content)).slice(0, 10); } catch { /* respuesta no válida */ }
@@ -330,7 +330,7 @@ async function reviewAnalysis(content, ctx, onWait) {
     const self = ctx.writer && base(r.value.model) === base(ctx.writer); // un modelo no revisa su propio texto
     // Un modelo puede cubrir dos funciones (dos enfoques), pero en el consenso vota una sola vez.
     const dup = !self && seenModels.has(base(r.value.model)); seenModels.add(base(r.value.model));
-    panel.push({ label: COUNCIL[i][1], ok: !self, dup, self, voter: base(r.value.model), model: r.value.model, probs: self ? [] : probs, before: (r.value.fallbacks || []).map(f => String(f).replace(/^(\S+)\s+(\S+):\s*(\d{3})?.*$/, (m, prov, mod, code) => `${mod.split("/").pop()}${code ? " " + code : ""}`)).slice(0, 4) });
+    panel.push({ label: COUNCIL[i][1], task: COUNCIL[i][0], ok: !self, dup, self, voter: base(r.value.model), model: r.value.model, probs: self ? [] : probs, before: (r.value.fallbacks || []).map(f => String(f).replace(/^(\S+)\s+(\S+):\s*(\d{3})?.*$/, (m, prov, mod, code) => `${mod.split("/").pop()}${code ? " " + code : ""}`)).slice(0, 4) });
   });
   const voters = panel.filter(x => x.ok && !x.dup); // modelos distintos que revisaron
   // Agrupar por frase señalada
@@ -433,6 +433,11 @@ function capacity({ writer, fallbacks = [], rv = null, iv = null, extra = [] }) 
   if (rv) {
     const total = (rv.panel || []).length, ok = (rv.panel || []).filter(x => x.ok).length;
     if (total && ok < total) { facts.push(`Respondieron ${ok} de ${total} revisores del consejo.`); score += ok <= 2 ? 2 : 1; }
+  }
+  if (rv) { // una función cubierta por un modelo distinto del que se midió en el examen pierde la garantía del examen
+    const ex = examGet(STORE).results || {}; const sub = [];
+    for (const x of rv.panel || []) { const want = ex[x.task]?.model; if (x.ok && want && baseOf(want) !== baseOf(x.model)) sub.push(`${x.label}: ${shortModel(x.model)} en lugar de ${shortModel(want)}`); }
+    if (sub.length) { facts.push(`${plural(sub.length, "función del consejo la cubrió", "funciones del consejo las cubrieron")} un modelo de respaldo que no pasó por el examen (${sub.join("; ")}). Sus objeciones valen menos: repita el análisis cuando se renueven las cuotas si el caso es delicado.`); score += sub.length >= 3 ? 2 : 1; }
   }
   if (iv && !iv.ok) { facts.push("No se obtuvieron las voces independientes de la junta."); score += 1; }
   for (const e of extra) { facts.push(e); score += 1; }
@@ -1501,6 +1506,41 @@ $("exam-run").onclick = async () => {
 };
 $("exam-reset").onclick = () => { resetAssign(STORE); examReset(STORE); COUNCIL = buildCouncil(); $("exam-results").innerHTML = ""; $("exam-state").textContent = "Se volvió a la asignación inicial."; rolesLine(); };
 $("rep-reset").onclick = () => { repReset(STORE); repLine(); };
+
+// ---------- Uso de hoy: cuánto se gastó de cada cuota gratuita y qué queda ----------
+const PROV = { groq: "Groq", gemini: "Google", nvidia: "NVIDIA", cloudflare: "Cloudflare", openrouter: "OpenRouter", github: "GitHub", mistral: "Mistral" };
+const fmtN = n => Number(n || 0).toLocaleString("es-MX");
+// Límites publicados de los planes gratuitos (dic 2026). Google no publica un número fijo: se ve cuando responde «límite».
+function quotaText(prov, model, u, sum) {
+  if (prov === "cloudflare") return "Cuota compartida por todos los modelos de Cloudflare (ver arriba)";
+  if (prov === "groq") return `${u.rem_req != null ? `quedan ${fmtN(u.rem_req)} de ${fmtN(u.lim_req || 1000)} consultas hoy; ` : "límite 1,000 consultas al día; "}tokens hoy ${fmtN(u.tin + u.tout)} de 200,000 por modelo${u.tin + u.tout > 160000 ? " (casi agotado)" : ""}`;
+  if (prov === "nvidia") return "Sin tope diario publicado; máximo 40 consultas por minuto";
+  if (prov === "openrouter") return u.rem_req != null ? `quedan ${fmtN(u.rem_req)} consultas hoy` : "límite 50 consultas al día (sin crédito)";
+  if (prov === "gemini") return "Google no publica el tope; si se agota responde «límite»";
+  return "";
+}
+async function usageLine() {
+  const box = $("uso-tabla"); if (!box) return;
+  if (!client.hasAI()) { box.innerHTML = `<p class="hint">Conecte la IA para ver el uso.</p>`; return; }
+  box.innerHTML = `<p class="hint">Consultando el uso de hoy…</p>`;
+  const [u, h] = await Promise.all([client.usage(), client.health()]);
+  if (!u.ok) { box.innerHTML = `<p class="hint">${u.reason === "version" ? "El Worker tiene una versión anterior: actualícelo para ver el uso." : "No se pudo leer el uso de hoy."}</p>`; return; }
+  const a = getAssign(STORE); const roleOf = {}; // qué funciones del consejo dependen de cada modelo (como titular)
+  for (const r of ROLE_IDS) { const first = (h.tasks?.[a.map[r]] || [])[0]; if (first) (roleOf[first] = roleOf[first] || []).push(CATL[r]); }
+  if ((h.tasks?.main || [])[0]) (roleOf[h.tasks.main[0]] = roleOf[h.tasks.main[0]] || []).unshift("Redacta el análisis");
+  const rows = Object.entries(u.models || {}).sort((x, y) => y[1].calls - x[1].calls);
+  const cfPct = Math.min(100, Math.round(100 * (u.cloudflare_neurons || 0) / (u.cloudflare_neurons_limit || 10000)));
+  const resetLocal = new Date(Date.UTC(+u.day.slice(0, 4), +u.day.slice(5, 7) - 1, +u.day.slice(8, 10) + 1)).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+  const exhausted = rows.filter(([, v]) => v.limit > 0 && v.limit >= v.ok).map(([k]) => k.split("|")[1].split("/").pop());
+  box.innerHTML = `<p>${u.cloudflare_cuota ? `<strong>Cloudflare agotó su cuota de hoy.</strong> ` : ""}Cloudflare: ${fmtN(u.cloudflare_neurons)} de ${fmtN(u.cloudflare_neurons_limit)} neuronas (${cfPct} %, estimado). Las cuotas diarias se renuevan a las ${esc(resetLocal)} (hora local).</p>
+    ${exhausted.length ? `<p class="alert-inline">Hoy se agotaron: ${esc(exhausted.join(", "))}. Mientras tanto sus funciones las cubre un respaldo, y el aviso de capacidad de cada análisis lo indica.</p>` : ""}
+    ${rows.length ? `<div class="table-wrap"><table class="roles"><thead><tr><th scope="col">Modelo</th><th scope="col">Para qué se usa</th><th scope="col">Consultas hoy</th><th scope="col">Tokens</th><th scope="col">Lo que queda</th></tr></thead><tbody>
+    ${rows.map(([k, v]) => { const [prov, model] = k.split("|"); const roles = roleOf[`${prov} (${model})`] || [];
+      return `<tr><td>${esc(PROV[prov] || prov)}: ${esc(shortModel(model))}</td><td>${roles.length ? esc(roles.join(", ")) : "respaldo"}</td><td>${fmtN(v.ok)} bien${v.limit ? `, ${fmtN(v.limit)} con límite agotado` : ""}${v.fail ? `, ${fmtN(v.fail)} con error` : ""}</td><td>${fmtN(v.tin + v.tout)}${prov === "cloudflare" ? ` (${fmtN(v.neurons)} neuronas)` : ""}</td><td>${esc(quotaText(prov, model, v, u))}</td></tr>`; }).join("")}</tbody></table></div>`
+    : `<p class="hint">Hoy todavía no se ha consultado ningún modelo.</p>`}
+    <p class="hint">Conteo aproximado que lleva el Worker (puede reiniciarse si Cloudflare limpia su memoria). Las búsquedas de artículos no gastan estas cuotas.</p>`;
+}
+$("uso-actualizar").onclick = usageLine;
 try { rolesLine(); repLine(); $("exam-results").innerHTML = examTable(examGet(STORE)); } catch { /* */ }
 
 function memLine() { const n = client.memory.count(); $("mem-count").textContent = n ? `${plural(n, "respuesta guardada", "respuestas guardadas")}.` : "No hay respuestas guardadas."; }

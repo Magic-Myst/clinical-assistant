@@ -51,9 +51,10 @@ const CF = { // Workers AI: modelos que respondieron en la prueba real (DeepSeek
   glm: "@cf/zai-org/glm-4.7-flash", mistral: "@cf/mistralai/mistral-small-3.1-24b-instruct", scout: "@cf/meta/llama-4-scout-17b-16e-instruct",
 };
 const NVP = { // patrones del catálogo de NVIDIA (sin Nemotron: no terminó los casos complejos en las pruebas)
-  deepseek: "deepseek-(v4|v3\\.2|v3\\.1|r1)", kimi: "kimi-k2", glm: "glm-?(5|4\\.7)",
+  deepseek: "deepseek-(v4|v3\\.2|v3\\.1|r1)", kimi: "kimi-k3|kimi-k2", glm: "glm-?(5|4\\.7)",
+  mistral: "mistral-large", sixth: "minimax|step-?5|step-3",
   qwenBig: "qwen3[^/]*(235b|397b|480b|next-80b)|qwen3\\.5-(397|122)b",
-  big: "mistral-large|llama-3\\.1-405b|llama-4-maverick|mistral-medium|magistral|minimax|step-3",
+  big: "mistral-large|step-?5|minimax|llama-3\\.1-405b|llama-4-maverick|mistral-medium|magistral|step-3",
 };
 const DEFAULT_PROVIDERS = {
   // Redactor: Gemini Flash razonando; GPT-OSS 120B en Groq y en Workers AI; DeepSeek de NVIDIA; luego respaldos.
@@ -65,9 +66,10 @@ const DEFAULT_PROVIDERS = {
   council_b: [gem("gemini-flash-lite-latest"), gem("gemini-flash-latest"), cf(CF.gemma)],               // Google (el más preciso)
   council_c: [cf(CF.gptoss), groq("openai/gpt-oss-120b")],                                              // OpenAI GPT-OSS 120B
   // NVIDIA: el catálogo de cada cuenta cambia; se toma el primer modelo grande que exista, por orden de preferencia.
-  council_d: [nvp(NVP.deepseek), nvp(NVP.qwenBig), nvp(NVP.glm), cf(CF.glm)],                           // DeepSeek; si no hay, Qwen grande; luego GLM
-  council_e: [nvp(NVP.kimi), nvp(NVP.big), nvp(NVP.glm), cf(CF.glm)],                                   // Kimi K2; si no hay, otro modelo grande; luego GLM
-  council_f: [nvp(NVP.big), nvp(NVP.qwenBig), cf(CF.qwen), groq("qwen/qwen3.8-27b")],                   // un sexto modelo grande de NVIDIA; si no, Qwen otra vez (vota una vez)
+  // (Qwen en Cloudflare cuesta ~680 neuronas por revisión, 7 veces más que GLM: solo queda como último respaldo de verify.)
+  council_d: [nvp(NVP.deepseek), nvp(NVP.mistral), nvp(NVP.qwenBig), nvp(NVP.glm), cf(CF.glm)],         // DeepSeek; si no hay, Mistral Large; luego GLM
+  council_e: [nvp(NVP.kimi), nvp(NVP.glm), cf(CF.glm)],                                                 // Kimi (K3.1 Pro o K2); luego GLM
+  council_f: [nvp(NVP.sixth), nvp(NVP.big), groq("qwen/qwen3.8-27b")],                                  // MiniMax o Step; si no, otro grande; último: Qwen (vota una vez)
   vision_a: [groq("qwen/qwen3.8-27b"), groq("meta-models/muse-spark-open"), or("openrouter/free")],
   vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), or("openrouter/free")],
 };
@@ -76,6 +78,44 @@ const DEFAULT_PROVIDERS = {
 const DEAD = new Map();
 export const _resetDead = () => DEAD.clear(); // solo para pruebas
 const GONE = /deprecat|not available|not found|no such model|unknown model|invalid model|does not exist|\b50(07|28|35)\b/i;
+// ---------- Uso de hoy (por proveedor y modelo) ----------
+// Se guarda en la caché del propio Worker (sin configurar nada): es aproximado, porque Cloudflare puede borrar la
+// caché o atender desde otro centro de datos; sirve para saber qué se agotó y cuánto queda.
+// Costo de Workers AI en "neuronas" por millón de tokens (entrada, salida), según la tabla de precios de Cloudflare (dic 2026).
+const NEURONS = { "@cf/openai/gpt-oss-120b": [31818, 68182], "@cf/openai/gpt-oss-20b": [18182, 27273], "@cf/qwen/qwen3.8-27b": [40909, 290909],
+  "@cf/google/gemma-4-26b-a4b-it": [9091, 27273], "@cf/zai-org/glm-4.7-flash": [5500, 36400], "@cf/mistralai/mistral-small-3.1-24b-instruct": [31876, 50488],
+  "@cf/meta/llama-4-scout-17b-16e-instruct": [24545, 77273], "@cf/meta/llama-3.3-70b-instruct-fp8-fast": [26668, 204805] };
+const dayUTC = () => new Date().toISOString().slice(0, 10);
+const USAGE_URL = d => `https://uso.asistente-clinico.invalid/${d}`;
+let USAGE = { day: "", data: null };
+export const _resetUsage = () => { USAGE = { day: "", data: null }; };
+async function usageLoad() {
+  const d = dayUTC(); if (USAGE.day === d && USAGE.data) return USAGE.data;
+  let data = {};
+  try { if (typeof caches !== "undefined") { const r = await caches.default.match(USAGE_URL(d)); if (r) data = await r.json(); } } catch { /* sin caché: se empieza en cero */ }
+  if (USAGE.day !== d || !USAGE.data) USAGE = { day: d, data }; else for (const [k, v] of Object.entries(data)) if (!USAGE.data[k]) USAGE.data[k] = v;
+  return USAGE.data;
+}
+async function usageSave(data) {
+  try { if (typeof caches !== "undefined") await caches.default.put(USAGE_URL(dayUTC()), new Response(JSON.stringify(data), { headers: { "Cache-Control": "max-age=172800", "Content-Type": "application/json" } })); } catch { /* */ }
+}
+async function usageTrack(p, r, ctx) {
+  const data = await usageLoad(); const k = `${p.name}|${p.model}`;
+  const u = data[k] || (data[k] = { calls: 0, ok: 0, limit: 0, fail: 0, tin: 0, tout: 0, neurons: 0, last: "" });
+  u.calls++; if (r.status === 200) u.ok++; else if (r.status === 429) u.limit++; else u.fail++;
+  const us = r.data?.usage || {}; const tin = +us.prompt_tokens || +us.input_tokens || 0, tout = +us.completion_tokens || +us.output_tokens || 0;
+  u.tin += tin; u.tout += tout;
+  if (p.name === "cloudflare" && NEURONS[p.model]) u.neurons += Math.round((tin * NEURONS[p.model][0] + tout * NEURONS[p.model][1]) / 1e6);
+  if (r.rl) Object.assign(u, r.rl); // Groq y OpenRouter informan lo que queda
+  u.last = new Date().toISOString();
+  const save = usageSave(data); if (ctx?.waitUntil) ctx.waitUntil(save); else await save;
+}
+function usageSummary(data) {
+  const neurons = Object.entries(data).filter(([k]) => k.startsWith("cloudflare|")).reduce((t, [, v]) => t + (v.neurons || 0), 0);
+  return { day: dayUTC(), resets_utc: "00:00", models: data, cloudflare_neurons: neurons, cloudflare_neurons_limit: 10000,
+    cloudflare_cuota: cfQuotaOut() ? new Date(CF_QUOTA_UNTIL).toISOString() : "" };
+}
+
 // Cuota diaria gratuita de Workers AI (10 000 "neuronas"): al agotarse, Cloudflare se salta hasta las 00:00 UTC (18:00 en México).
 let CF_QUOTA_UNTIL = 0;
 export const _resetCfQuota = () => { CF_QUOTA_UNTIL = 0; };
@@ -159,7 +199,7 @@ async function nvCatalog(env = {}) {
   try {
     const r = await fetch("https://integrate.api.nvidia.com/v1/models", { headers: { "Authorization": `Bearer ${env.NVIDIA_API_KEY}` } });
     if (!r.ok) { NVCAT.status = `NVIDIA respondió ${r.status}`; return NVCAT.ids; }
-    const ids = ((await r.json()).data || []).map(m => m.id).filter(id => id && !/embed|rerank|guard|safety|vision|vl\b|-vl-|parse|reward|clip|whisper|tts|asr/i.test(id));
+    const ids = ((await r.json()).data || []).map(m => m.id).filter(id => id && !/embed|rerank|guard|safety|vision|vl\b|-vl-|parse|reward|clip|whisper|tts|asr|transcri|pose|kumo|flux|proteina|gliner|tabular|bolt|nano/i.test(id));
     if (ids.length) NVCAT = { until: Date.now() + 6 * 3600e3, ids, status: `${ids.length} modelos` };
   } catch (e) { NVCAT.status = "no se pudo leer el catálogo: " + String(e?.message || e).slice(0, 80); }
   return NVCAT.ids;
@@ -272,7 +312,8 @@ async function callProvider(p, env, body) {
         ?? (Array.isArray(out?.output) ? out.output.flatMap(o => o?.content || []).map(c => c?.text || "").join("") : "") ?? "";
       if (typeof content !== "string") content = JSON.stringify(content);
       content = content.replace(/<think>[\s\S]*?<\/think>\s*/g, "").trim(); // los que razonan en voz alta
-      return { status: content ? 200 : 502, data: { model: p.model, choices: [{ message: { content }, finish_reason: out?.choices?.[0]?.finish_reason || null }], usage: out?.usage || null }, wait: null };
+      const est = { prompt_tokens: Math.round(JSON.stringify(body.messages).length / 3.5), completion_tokens: Math.round(content.length / 3.5) }; // si no informa, se estima
+      return { status: content ? 200 : 502, data: { model: p.model, choices: [{ message: { content }, finish_reason: out?.choices?.[0]?.finish_reason || null }], usage: out?.usage?.prompt_tokens != null ? out.usage : est }, wait: null };
     } catch (e) {
       const msg = String(e?.message || e);
       if (/\b4006\b|daily free allocation/i.test(msg)) CF_QUOTA_UNTIL = nextUtcMidnight();
@@ -292,13 +333,16 @@ async function callProvider(p, env, body) {
     const text = await r.text();
     let data = {}; try { data = JSON.parse(text); } catch { data = { _raw: text.slice(0, 60) }; } // respuesta no JSON
     const wait = parseWait(r.headers.get("retry-after")) ?? parseWait(r.headers.get("x-ratelimit-reset-tokens")) ?? parseWait(r.headers.get("x-ratelimit-reset-requests"));
-    return { status: r.status, data, wait };
+    const h = n => r.headers.get(n); const rl = {};
+    if (h("x-ratelimit-remaining-requests") != null) { rl.rem_req = +h("x-ratelimit-remaining-requests"); rl.lim_req = +h("x-ratelimit-limit-requests") || null; }
+    if (h("x-ratelimit-remaining-tokens") != null) { rl.rem_tok_min = +h("x-ratelimit-remaining-tokens"); rl.lim_tok_min = +h("x-ratelimit-limit-tokens") || null; }
+    return { status: r.status, data, wait, rl: Object.keys(rl).length ? rl : null };
   } catch (e) {
     return { status: 599, data: { error: { message: String(e) } }, wait: null };
   } finally { clearTimeout(t); }
 }
 
-async function handleChat(req, env, cors) {
+async function handleChat(req, env, cors, ctx) {
   let input; try { input = await req.json(); } catch { return json({ error: "Solicitud inválida" }, 400, cors); }
   const budget = { text: 0, images: 0 };
   const messages = [];
@@ -325,15 +369,16 @@ async function handleChat(req, env, cors) {
     const mt = Math.min(p.minTokens ? 8000 : MAX_OUTPUT_TOKENS, Math.max(maxTokens, p.minTokens || 0)); // los que razonan necesitan más espacio
     const body = { model: p.model, messages, max_tokens: mt, temperature: 0.2, ...(p.extra || {}) };
     if (input.json) body.response_format = { type: "json_object" };
-    let r = await callProvider(p, env, body);
+    const call = async b => { const x = await callProvider(p, env, b); try { await usageTrack(p, x, ctx); } catch { /* el conteo nunca frena la respuesta */ } return x; };
+    let r = await call(body);
     // Saturación pasajera (503) o límite por minuto con espera corta (429 ≤ 8 s): se espera y se reintenta una vez.
     for (const pause of [3, 8]) { // hasta dos reintentos: vale más esperar al modelo fuerte que bajar a uno débil
       if (!(r.status === 503 || r.status === 529 || (r.status === 429 && r.wait != null && r.wait <= 10))) break;
       await new Promise(res => setTimeout(res, Math.max(pause, r.wait || 0) * 1000));
-      r = await callProvider(p, env, body);
+      r = await call(body);
     }
     if (r.status === 400) { // un parámetro que este modelo no acepta (modo JSON, razonamiento…): reintento mínimo
-      r = await callProvider(p, env, { model: p.model, messages, max_tokens: mt, temperature: 0.2 });
+      r = await call({ model: p.model, messages, max_tokens: mt, temperature: 0.2 });
     }
     const msg = r.data?.choices?.[0]?.message || {};
     let content = typeof msg.content === "string" ? msg.content : Array.isArray(msg.content) ? msg.content.map(x => x?.text || "").join("") : "";
@@ -367,7 +412,7 @@ async function handleProxy(req, env, cors) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const cors = corsHeaders(req, env);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const path = new URL(req.url).pathname;
@@ -377,22 +422,23 @@ export default {
     if (path === "/api/health" && new URL(req.url).searchParams.get("probe") === "1" && env.AI) {
       // Prueba real de cada modelo de Workers AI (consulta mínima): dice cuáles responden y descarta los retirados.
       const models = [...new Set(Object.values(DEFAULT_PROVIDERS).flat().filter(p => p.name === "cloudflare").map(p => p.model))];
-      if (cfQuotaOut()) return json({ ok: true, version: "1.22", cloudflare_cuota: new Date(CF_QUOTA_UNTIL).toISOString(), probe: Object.fromEntries(models.map(m => [m, "cuota diaria agotada"])) }, 200, cors);
+      if (cfQuotaOut()) return json({ ok: true, version: "1.23", cloudflare_cuota: new Date(CF_QUOTA_UNTIL).toISOString(), probe: Object.fromEntries(models.map(m => [m, "cuota diaria agotada"])) }, 200, cors);
       const res = await Promise.all(models.map(async m => {
         try { const out = await env.AI.run(m, { messages: [{ role: "user", content: "Responde solo: OK" }], max_tokens: 16 });
           DEAD.delete(m); return [m, out ? "responde" : "sin respuesta"]; }
         catch (e) { const msg = String(e?.message || e); if (/\b4006\b|daily free allocation/i.test(msg)) CF_QUOTA_UNTIL = nextUtcMidnight(); else if (GONE.test(msg)) DEAD.set(m, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) }); return [m, "error: " + msg.slice(0, 140)]; }
       }));
-      return json({ ok: true, version: "1.22", probe: Object.fromEntries(res) }, 200, cors);
+      return json({ ok: true, version: "1.23", probe: Object.fromEntries(res) }, 200, cors);
     }
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.22", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", nvidia: env.NVIDIA_API_KEY ? NVCAT.status : "sin clave", nvidia_ids: NVCAT.ids, cloudflare_cuota: cfQuotaOut() ? new Date(CF_QUOTA_UNTIL).toISOString() : "", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.23", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", nvidia: env.NVIDIA_API_KEY ? NVCAT.status : "sin clave", nvidia_ids: NVCAT.ids, cloudflare_cuota: cfQuotaOut() ? new Date(CF_QUOTA_UNTIL).toISOString() : "", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
-    if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
+    if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors, ctx);
+    if (path === "/api/usage") return json({ ok: true, version: "1.23", ...usageSummary(await usageLoad()) }, 200, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);
     return json({ error: "No encontrado" }, 404, cors);
   },

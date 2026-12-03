@@ -618,7 +618,7 @@ await t("Worker: un modelo retirado de Cloudflare se salta solo y no se vuelve a
 await t("Worker: la prueba de modelos dice cuáles responden", async () => {
   _resetDead(); const AI = { run: async m => { if (/glm-4\.7/.test(m)) throw new Error("5035: Model is not available"); return { response: "OK" }; } };
   const h = await (await worker.fetch(req("/api/health?probe=1"), { ...env, AI })).json();
-  assert.equal(h.version, "1.22"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
+  assert.equal(h.version, "1.23"); assert.match(h.probe["@cf/zai-org/glm-4.7-flash"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
   _resetDead();
 });
 await t("Continuación: si el modelo reinicia la tabla, no se duplica", () => {
@@ -855,13 +855,13 @@ console.log("Versión 3.14 (consejo fuerte)");
 }
 
 console.log("Versión 3.15 (Worker 1.22)");
-await t("NVIDIA sin DeepSeek ni Kimi: toma Qwen grande y otro grande, sin Nemotron", async () => {
+await t("NVIDIA sin DeepSeek ni Kimi: toma Mistral Large y GLM, sin Nemotron", async () => {
   _resetNvCache(); _resetCfQuota();
   const cat = { data: ["nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/nemotron-ultra-253b", "qwen/qwen3-next-80b-a3b-instruct", "mistralai/mistral-large-3-675b-instruct", "z-ai/glm-5.3-flash", "meta/llama-3.2-1b-instruct"].map(id => ({ id })) };
   globalThis.fetch = async (u, o) => String(u).includes("nvidia.com/v1/models") ? new Response(JSON.stringify(cat), { status: 200 })
     : new Response(JSON.stringify({ model: JSON.parse(o.body).model, choices: [{ message: { content: "{}" } }] }), { status: 200 });
   const h = await (await worker.fetch(req("/api/health"), { ...env, NVIDIA_API_KEY: "N" })).json();
-  assert.match(h.tasks.council_d[0], /qwen3-next/); assert.match(h.tasks.council_e[0], /mistral-large/); assert.match(h.tasks.council_f[0], /mistral-large/);
+  assert.match(h.tasks.council_d[0], /mistral-large/); assert.match(h.tasks.council_e[0], /glm-5\.3/); assert.match(h.tasks.council_f[0], /mistral-large/);
   assert.ok(!Object.values(h.tasks).flat().some(m => /nemotron/.test(m)));
   assert.equal(h.nvidia_ids.length, 6);
 });
@@ -874,4 +874,26 @@ await t("Cuota diaria de Cloudflare agotada: se salta Cloudflare hasta la median
   const h = await (await worker.fetch(req("/api/health"), { ...env, AI })).json(); assert.match(h.cloudflare_cuota, /T00:00:00/);
   const pr = await (await worker.fetch(req("/api/health?probe=1"), { ...env, AI })).json(); assert.equal(calls, 1); assert.match(Object.values(pr.probe)[0], /cuota/);
   _resetCfQuota();
+});
+
+console.log("Versión 3.16 (Worker 1.23: uso de hoy)");
+await t("NVIDIA real de la cuenta: Mistral Large 4, Kimi K3.1 Pro y MiniMax ocupan los tres puestos", async () => {
+  _resetNvCache();
+  const cat = { data: ["mistralai/mistral-large-4", "moonshotai/kimi-k3.1-pro", "minimaxai/minimax-m3.1-flash", "stepfun-ai/step-5-preview", "z-ai/glm-5.3-flash", "nvidia/nemotron-3.5-bolt-e4b", "nvidia/nemotron-3.5-rerank-1b", "nvidia/kumo-tabular"].map(id => ({ id })) };
+  globalThis.fetch = async u => String(u).includes("nvidia.com/v1/models") ? new Response(JSON.stringify(cat), { status: 200 }) : new Response("{}", { status: 500 });
+  const h = await (await worker.fetch(req("/api/health"), { ...env, NVIDIA_API_KEY: "N" })).json();
+  assert.match(h.tasks.council_d[0], /mistral-large-4/); assert.match(h.tasks.council_e[0], /kimi-k3\.1-pro/); assert.match(h.tasks.council_f[0], /minimax/);
+  assert.equal(h.nvidia_ids.length, 5); // sin rerank, kumo ni el compacto
+});
+await t("Uso de hoy: cuenta consultas, límites, tokens, neuronas y lo que Groq dice que queda", async () => {
+  const W = await import("../worker/worker.js"); W._resetUsage(); _resetCfQuota();
+  globalThis.fetch = async u => String(u).includes("groq") ? new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }), { status: 200, headers: { "x-ratelimit-remaining-requests": "998", "x-ratelimit-limit-requests": "1000" } })
+    : new Response("{}", { status: 429 });
+  const AI = { run: async () => ({ response: "{}", usage: { prompt_tokens: 1000, completion_tokens: 100 } }) };
+  await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "verify", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI });
+  await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI });
+  const u = await (await worker.fetch(req("/api/usage"), env)).json();
+  const g = u.models["groq|qwen/qwen3.8-27b"]; assert.equal(g.ok, 1); assert.equal(g.rem_req, 998); assert.equal(g.tin + g.tout, 120);
+  const c = u.models["cloudflare|@cf/openai/gpt-oss-120b"]; assert.equal(c.neurons, Math.round((1000 * 31818 + 100 * 68182) / 1e6)); assert.equal(u.cloudflare_neurons, c.neurons);
+  assert.equal(u.cloudflare_neurons_limit, 10000);
 });

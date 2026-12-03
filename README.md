@@ -205,6 +205,12 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.16 (Worker 1.23): uso de hoy
+- Ajustes → "Uso de hoy": por modelo, las consultas que salieron bien, las que chocaron con el límite y las que dieron error; los tokens; las neuronas de Cloudflare (estimadas con su tabla de precios); lo que Groq informa que queda; y qué función del consejo cubre cada modelo. El conteo lo lleva el Worker en su caché y es aproximado.
+- NVIDIA (catálogo real de la cuenta): Mistral Large 4 en diagnóstico, Kimi K3.1 Pro en decisión, MiniMax M3.1 o Step 5 en integridad. GLM 5.3 es el respaldo.
+- Qwen en Cloudflare cuesta unas 680 neuronas por revisión: deja de ser revisor fijo y queda solo como último respaldo.
+- Aviso de capacidad: si una función la cubrió un modelo de respaldo que no pasó el examen, el análisis lo dice y sugiere repetirlo cuando se renueven las cuotas.
+
 ### 3.15 (Worker 1.22)
 - La cuenta de NVIDIA no tiene DeepSeek ni Kimi (19 modelos). Por eso los puestos de NVIDIA toman el primer modelo grande que exista, en este orden: DeepSeek, luego Qwen grande, luego GLM; Kimi, luego Mistral Large / Llama 405B / Maverick, luego GLM. Nemotron no entra. Se agrega un sexto puesto de NVIDIA en lugar del segundo Qwen. "Probar conexión" muestra la lista de modelos de la cuenta.
 - Cuota diaria de Cloudflare (10 000 neuronas): cuando se agota, Cloudflare se salta hasta las 18:00 (hora del centro de México) y la página lo explica en lugar de mostrar errores.
