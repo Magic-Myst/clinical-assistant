@@ -1,21 +1,21 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.20";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.20";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.20";
-import * as P from "./prompts.js?v=3.20";
-import { deidentify } from "./deid.js?v=3.20";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.20";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.20";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.20";
-import { createVademecum, createMexico, EMBARAZO, sanitizeFicha, findDrugNames, SECTIONS, COFEPRIS_VISOR } from "./vademecum.js?v=3.20";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.20";
-import { safetyFixes } from "./safety.js?v=3.20";
-import { drugsFromText, translateQuery, looksSpanish, DRUG_NAMES, drugNamesEN } from "./dict.js?v=3.20";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.20";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.20";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.20";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.20";
-import { shrinkImage } from "./images.js?v=3.20";
-export const APP_VERSION = "3.20";
+import { loadSettings, saveSettings } from "./config.js?v=3.21";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.21";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.21";
+import * as P from "./prompts.js?v=3.21";
+import { deidentify } from "./deid.js?v=3.21";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.21";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.21";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.21";
+import { createVademecum, createMexico, classOf, EMBARAZO, sanitizeFicha, findDrugNames, SECTIONS, COFEPRIS_VISOR } from "./vademecum.js?v=3.21";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver, sameFigures, sortArticles } from "./scholar.js?v=3.21";
+import { safetyFixes } from "./safety.js?v=3.21";
+import { drugsFromText, translateQuery, looksSpanish, DRUG_NAMES, drugNamesEN } from "./dict.js?v=3.21";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.21";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.21";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.21";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.21";
+import { shrinkImage } from "./images.js?v=3.21";
+export const APP_VERSION = "3.21";
 
 // ---------------- Estado y utilidades ----------------
 let settings = loadSettings();
@@ -1633,8 +1633,11 @@ async function runVademecum(q = $("vad-q").value, mode = $("vad-modo").value) {
   busy(btn, true, "Buscando…");
   try {
     let groups = [], via = "";
-    try { groups = await mx.search(q, mode); } catch (e) { show(st, `No se pudo cargar el Compendio Nacional (${esc(e.message)}).`, "alert"); }
-    if (!groups.length && mode !== "indicacion") { // ¿marca comercial? se busca su sal
+    try {
+      if (mode === "auto") { const r = await mx.searchAuto(q); groups = r.groups; if (r.how && r.how !== "nombre") via = `Tipo de medicamento: ${r.how}. `; }
+      else { groups = await mx.search(q, mode); if (mode === "clase") { const c = classOf(q); via = c.length ? `Tipo de medicamento: ${c.map(x => x[0]).join(", ")}. ` : `Medicamentos cuyo mecanismo (Generalidades) menciona «${q}». `; } }
+    } catch (e) { show(st, `No se pudo cargar el Compendio Nacional (${esc(e.message)}).`, "alert"); }
+    if (!groups.length && mode === "auto") { // ¿marca comercial? se busca su sal
       try {
         const r = await vad.search(q, "nombre"); const salts = [...new Set(r.groups.map(g => g.salt))].slice(0, 4);
         for (const salt of salts) { const g = await mx.search(salt); if (g.length) { groups.push(...g.slice(0, 2)); via = `«${q}» contiene ${salt} (identificado en el registro europeo de marcas). `; } }

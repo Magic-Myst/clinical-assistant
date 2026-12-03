@@ -982,3 +982,14 @@ console.log("Versión 3.19 (Vademécum de México)");
     assert.equal(D.drugNamesEN("METFORMINA")[0], "metformin"); assert.equal(D.drugNamesEN("ÁCIDO ACETILSALICÍLICO")[0], "aspirin"); assert.equal(D.drugNamesEN("Insulina degludec")[0], "insulin degludec");
   });
 }
+await t("Vademécum: búsqueda por tipo de medicamento (DPP-4, estatinas sin nistatina, IBP sin alprazolam, ARA II)", async () => {
+  const V = await import("../js/vademecum.js");
+  const meds = ["SITAGLIPTINA", "LINAGLIPTINA/METFORMINA", "METFORMINA", "ATORVASTATINA", "NISTATINA", "OMEPRAZOL", "ALPRAZOLAM", "LOSARTÁN", "BRIVARACETAM"].map(nombre => ({ nombre, indicaciones: "", generalidades: "" }));
+  const mx = V.createMexico(async u => /meta/.test(u) ? null : meds);
+  const names = async q => (await mx.searchAuto(q)).groups.map(g => g[0].nombre);
+  assert.deepEqual(await names("inhibidores DPP-4"), ["SITAGLIPTINA", "LINAGLIPTINA/METFORMINA"]);
+  assert.deepEqual(await names("estatinas"), ["ATORVASTATINA"]);
+  assert.deepEqual(await names("IBP"), ["OMEPRAZOL"]);
+  assert.deepEqual(await names("ARA II"), ["LOSARTÁN"]);
+  assert.deepEqual(await names("metformina"), ["METFORMINA", "LINAGLIPTINA/METFORMINA"]);
+});

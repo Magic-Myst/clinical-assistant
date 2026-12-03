@@ -124,6 +124,43 @@ export function findDrugNames(text, known = []) {
 export const fold = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 export const EMBARAZO = { A: "A: estudios controlados no muestran riesgo", B: "B: sin evidencia de riesgo en humanos", C: "C: no se puede descartar riesgo; usar si el beneficio lo justifica",
   D: "D: evidencia de riesgo fetal; solo si el beneficio supera el riesgo", X: "X: contraindicado en el embarazo" };
+// Tipos de medicamento: cómo los escribe el médico (alias) y cómo reconocer a sus miembros (por la terminación de la DCI
+// o por nombre). Si un tipo no está aquí, se busca la frase en la sección «Generalidades» (mecanismo) del Compendio.
+export const CLASSES = [
+  ["Inhibidores de DPP-4 (gliptinas)", /\b(i?dpp-?4|dpp ?iv|gliptinas?|dipeptidil)/, /gliptina/],
+  ["Inhibidores de SGLT2 (gliflozinas)", /\b(i?sglt-?2|gliflozinas?|cotransportador)/, /gliflozina/],
+  ["Agonistas del receptor de GLP-1", /\b(glp-?1|ar ?glp|incretin|glutidas?)/, /glutida|tirzepatida|exenatida/],
+  ["Sulfonilureas", /sulfonilurea/, /glibenclamida|glimepirida|glipizida|gliclazida|tolbutamida|clorpropamida/],
+  ["Tiazolidinedionas (glitazonas)", /tiazolidinediona|glitazona/, /glitazona/],
+  ["Biguanidas", /biguanida/, /^metformina/],
+  ["Insulinas", /\binsulinas?\b/, /insulina/],
+  ["Estatinas", /estatinas?|inhibidores? de (la )?hmg/, /(atorva|rosuva|prava|simva|fluva|lova|pitava)statina/],
+  ["Inhibidores de PCSK9 y afines", /pcsk9/, /evolocumab|alirocumab|inclisir/],
+  ["Fibratos", /fibratos?/, /fibrato|gemfibrozilo/],
+  ["IECA", /\b(ieca|inhibidores? de (la )?(eca|enzima convertidora))/, /pril\b/],
+  ["ARA II (sartanes)", /\b(ara ?(ii|2)|sartan(es)?|antagonistas? (del receptor )?de (la )?angiotensina)/, /sartan/],
+  ["Betabloqueadores", /beta ?bloq|betabloq/, /olol\b|carvedilol/],
+  ["Calcioantagonistas", /calcioantag|bloqueadores? de (los )?canales de calcio/, /dipino|verapamilo|diltiazem/],
+  ["Diuréticos tiazídicos y afines", /tiazid|tiacid/, /tiazida|clortalidona|indapamida/],
+  ["Diuréticos de asa", /diureticos? de asa/, /furosemida|bumetanida|torasemida/],
+  ["Antagonistas de mineralocorticoides", /mineralocorticoid|aldosterona/, /espironolactona|eplerenona|finerenona/],
+  ["Anticoagulantes orales directos", /\b(acod|doac|anticoagulantes? (orales )?directos?)/, /xaban|dabigatran/],
+  ["Heparinas", /heparinas?/, /parina/],
+  ["Antiagregantes plaquetarios", /antiagregant/, /clopidogrel|prasugrel|ticagrelor|acido acetilsalicilico|cilostazol/],
+  ["Inhibidores de la bomba de protones", /\b(ibp|inhibidores? de (la )?bomba de protones)/, /(ome|esome|lanso|dexlanso|panto|rabe)prazol/],
+  ["AINE", /\b(aines?|antiinflamatorios? no esteroide)/, /profeno|fenaco|naproxeno|celecoxib|etoricoxib|ketorolaco|meloxicam|indometacina|piroxicam/],
+  ["Quinolonas", /quinolona/, /floxacino/],
+  ["Macrólidos", /macrolido/, /^(azitromicina|claritromicina|eritromicina)/],
+  ["Cefalosporinas", /cefalosporina/, /^cef/],
+  ["Benzodiacepinas", /benzodiacep/, /azepam|azolam|clorodiazepoxido/],
+  ["ISRS", /\b(isrs|inhibidores? (selectivos? )?de (la )?recaptura de serotonina)/, /oxetina|sertralina|citalopram|paroxetina/],
+  ["Corticosteroides sistémicos", /corticoster|glucocortic/, /sona\b|solona|cortisona/],
+  ["Bifosfonatos", /bifosfonato/, /dronico|dronato/],
+  ["Hipouricemiantes (inhibidores de la xantina oxidasa)", /xantina|hipouricemiante/, /alopurinol|febuxostat/],
+  ["Antihistamínicos", /antihistamin/, /loratadina|cetirizina|fexofenadina|clorfenamina|difenhidramina|hidroxizina|bilastina|desloratadina/],
+];
+export function classOf(q) { const f = fold(q); return CLASSES.filter(([, alias]) => alias.test(f)); }
+
 export function createMexico(fetchJSON) {
   let DATA = null, META = null;
   async function load() {
@@ -139,7 +176,14 @@ export function createMexico(fetchJSON) {
     const words = f.split(" ").filter(w => w.length > 2);
     let hits;
     if (mode === "indicacion") hits = meds.filter(m => words.every(w => m._ind.includes(w)));
-    else {
+    else if (mode === "clase") {
+      const cls = classOf(q);
+      hits = cls.length ? meds.filter(m => cls.some(([, , member]) => member.test(m._n))).sort((a, b) => (a._n.split(/[/+,]| y /).length - b._n.split(/[/+,]| y /).length) || a._n.localeCompare(b._n)) // solos primero, luego combinaciones
+        : (() => { // por mecanismo, en «Generalidades»: las palabras con contenido (sin «inhibidor», «agonista»…)
+            const key = f.replace(/-/g, " ").split(" ").filter(w => w.length > 3 && !/^(inhib|agonis|antagon|bloque|medicament|farmac|para|como|tipo|grupo)/.test(w)).map(w => w.replace(/(es|s)$/, ""));
+            return key.length ? meds.filter(m => { const g = fold(m.generalidades).replace(/-/g, " "); return key.every(w => g.includes(w)); }) : [];
+          })();
+    } else {
       hits = meds.filter(m => m._n.includes(f) || words.every(w => m._n.includes(w)));
       hits.sort((a, b) => (b._n.startsWith(f) - a._n.startsWith(f)) || (a._n.split(/[ /]/).length - b._n.split(/[ /]/).length) || a._n.localeCompare(b._n));
     }
@@ -147,5 +191,12 @@ export function createMexico(fetchJSON) {
     for (const m of hits) { const k = m._n; if (!byName.has(k)) byName.set(k, []); byName.get(k).push(m); }
     return [...byName.values()].sort((a, b) => a.every(x => x.excluido) - b.every(x => x.excluido)).slice(0, 60); // excluidos al final
   }
-  return { load, search, meta: () => META };
+  // Búsqueda automática: nombre; si no hay, tipo de medicamento; si tampoco, mecanismo.
+  async function searchAuto(q) {
+    const named = classOf(q).length ? [] : await search(q, "auto"); // si escribió un tipo conocido («ARA II»), va primero el tipo
+    if (named.length) return { groups: named, how: "nombre" };
+    const byClass = await search(q, "clase"); if (byClass.length) return { groups: byClass, how: classOf(q).map(c => c[0]).join(", ") || "mecanismo (Generalidades)" };
+    return { groups: [], how: "" };
+  }
+  return { load, search, searchAuto, meta: () => META };
 }

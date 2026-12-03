@@ -205,6 +205,11 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.21: Vademécum por tipo de medicamento
+- Ahora se puede buscar por tipo de medicamento: DPP-4, SGLT2, GLP-1, sulfonilureas, glitazonas, insulinas, estatinas, PCSK9, fibratos, IECA, ARA II, betabloqueadores, calcioantagonistas, diuréticos, antagonistas de mineralocorticoides, ACOD, heparinas, antiagregantes, IBP, AINE, quinolonas, macrólidos, cefalosporinas, benzodiacepinas, ISRS, corticosteroides, bifosfonatos, hipouricemiantes y antihistamínicos. Cada tipo se reconoce por la terminación oficial del nombre genérico o por la lista de sus miembros. Si el tipo no está en la lista, se busca la frase en el mecanismo de acción (Generalidades) del Compendio.
+- Primero aparecen los medicamentos solos y después las combinaciones.
+- También se puede elegir «Tipo de medicamento» en «Buscar por».
+
 ### 3.20: Novedades con resumen para presentaciones
 - La búsqueda se traduce al inglés aunque sea una sola palabra en español sin acentos (antes «dislipidemia» se buscaba tal cual y casi no daba resultados).
 - Se excluyen las fe de erratas y los avisos de corrección o retractación: no son estudios.
