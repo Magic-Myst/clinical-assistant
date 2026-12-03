@@ -1234,7 +1234,7 @@ async function runLibrary(queryOverride, saved) {
       sources.searchEPMC(`(${q.query}) AND SRC:NBK`, 5),
       sources.searchEPMC(`(${q.query}) AND LANG:spa AND PUB_YEAR:[${y0} TO 3000]`, 6),
       sources.searchEPMC(`(${q.query}) AND OPEN_ACCESS:y AND PUB_YEAR:[${y0} TO 3000]`, 6),
-      sources.searchTrials(plain, { countryFirst: settings.COUNTRY, max: 6 }),
+      sources.searchTrials(q.query.replace(/\[[^\]]*\]/g, "").replace(/["()]/g, "").replace(/\b(AND|NOT)\b/g, " ").replace(/\s+/g, " ").trim(), { countryFirst: settings.COUNTRY, max: 6 }), // con OR: sinónimos
       sources.medlinePlus(text || plain, 5),
       focus === "bib_farmacos" ? sources.fetchLabel(plain.split(" ")[0]) : Promise.resolve(null),
     ]);
@@ -1390,7 +1390,8 @@ $("nov-form").addEventListener("submit", async e => {
     const months = +$("nov-meses").value || 12; const since = new Date(); since.setMonth(since.getMonth() - months);
     const [ev, trials, pre] = await Promise.all([
       sources.searchPubmed(buildQueries(q.query, { focus: "novedades", since, retmax: 8 })),
-      sources.searchTrials(q.query.replace(/["()]/g, "").replace(/\bAND\b|\bOR\b/g, " ").trim(), { countryFirst: settings.COUNTRY }).catch(() => []),
+      // ClinicalTrials.gov no entiende las etiquetas de PubMed ([MeSH], [tiab]): se quitan y se conserva el OR.
+      sources.searchTrials(q.query.replace(/\[[^\]]*\]/g, "").replace(/["()]/g, "").replace(/\bAND\b/g, " ").replace(/\s+/g, " ").trim(), { countryFirst: settings.COUNTRY }).catch(() => []),
       sources.searchPreprints(q.query, { years: Math.max(1, Math.ceil(months / 12)) }).catch(() => []),
     ]);
     lastFrontier = { topic: text, articles: ev.articles, trials };
@@ -1402,7 +1403,7 @@ $("nov-form").addEventListener("submit", async e => {
       `<div class="art"><div class="art-side"><span class="lvl">Preprint</span>N3, solo hipótesis</div><div><div class="t"><a href="${p.url}" target="_blank" rel="noopener">${esc(p.title)}</a></div><p class="m">${esc(p.date)}${p.doi ? ", DOI " + esc(p.doi) : ""}</p></div></div>`).join("") : "<p>Ninguno encontrado.</p>");
     h += logHTML(ev.log, q.how);
     $("nov-resultados").innerHTML = h; fillImpact(ev.articles); translateFigures(ev.articles); selRender();
-    if ((ev.articles.length || trials.length) && settings.ACCESS_CODE) { $("nov-ia-zona").hidden = false; $("nov-ia-btn").click(); } // el resumen se arma solo
+    if ((ev.articles.length || trials.length) && settings.ACCESS_CODE) { $("nov-ia-zona").hidden = false; $("nov-ia-btn").click(); $("nov-ia-btn").textContent = "Volver a generar el resumen"; } // el resumen se arma solo
   } catch (e) { show(st, esc(e.message), "alert"); }
   finally { busy(btn, false); }
 });
