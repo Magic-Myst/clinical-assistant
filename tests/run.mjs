@@ -8,7 +8,7 @@ import { deidentify } from "../js/deid.js";
 import { drugsFromText } from "../js/dict.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
-import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor } from "../js/sources.js";
+import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor, parsePubmedXML } from "../js/sources.js";
 import worker, { parseWait, _resetFreeCache, _resetGhCache } from "../worker/worker.js";
 import * as P from "../js/prompts.js";
 import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess, redFlagPatterns } from "../js/labs.js";
@@ -542,6 +542,36 @@ await t("Tope de tiempo: un 429 que pide esperar más de lo que queda no se espe
   const t0 = Date.now();
   await assert.rejects(c.chat({ system: "s", user: "u", deadline: Date.now() + 30000 }), e => e.code === "tiempo");
   assert.ok(Date.now() - t0 < 2000);
+});
+
+console.log("Versión 3.5");
+await t("Diseño: revisiones y reportes de caso ya no quedan como 'Otro diseño'; guías por título", async () => {
+  assert.equal(classify(["Journal Article", "Review"]).label, "Revisión narrativa");
+  assert.equal(classify(["Case Reports", "Journal Article"]).label, "Reporte de caso");
+  assert.equal(classify(["Journal Article"]).label, "Otro diseño");
+  const x = (pt, title) => `<PubmedArticle><MedlineCitation><PMID>1</PMID><Article><Journal><ISOAbbreviation>J</ISOAbbreviation><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal><ArticleTitle>${title}</ArticleTitle><PublicationTypeList>${pt.map(p => `<PublicationType UI="D1">${p}</PublicationType>`).join("")}</PublicationTypeList></Article></MedlineCitation></PubmedArticle>`;
+  const { DOMParser } = await import("@xmldom/xmldom");
+  const parseXML = s => new DOMParser().parseFromString(s, "text/xml");
+  const g = parsePubmedXML(parseXML(`<PubmedArticleSet>${x(["Journal Article", "Review"], "National guidelines for the diagnosis and treatment of hilar cholangiocarcinoma.")}</PubmedArticleSet>`))[0];
+  assert.equal(g.level, "guia");
+  const r = parsePubmedXML(parseXML(`<PubmedArticleSet>${x(["Journal Article", "Review"], "Pancreatic cancer.")}</PubmedArticleSet>`))[0];
+  assert.equal(r.level, "rev");
+});
+await t("Corrección sobre una cita cortada a mitad de número no deja basura", () => {
+  const txt = "- Adenocarcinoma: TC con protocolo pancreático (; [PMID:27158978]).\n- Otra línea.";
+  const out = applyFixes(txt, [{ cita: "TC con protocolo pancreático (; [PMID:271589", reemplazo: "TC con protocolo pancreático ([PMID:27158978])." }]).text;
+  assert.ok(!/78\]\)/.test(out.replace("27158978]", "")), out);
+  assert.ok(out.includes("⟦FIX⟧TC con protocolo pancreático ([PMID:27158978]).⟦/FIX⟧\n- Otra línea."), out);
+});
+await t("Calibración: el diferencial no puede ir ordenado al revés de su confianza", () => {
+  const a = "## 3. Diagnóstico diferencial\n| Entidad | A favor | En contra | Prueba | Confianza |\n|---|---|---|---|---|\n| Adenocarcinoma de cabeza de páncreas | x | y | TC | Muy baja <30 % |\n| DM2 descontrolada | x | y | registro | Baja 30-60 % |\n## 4. Evidencia\n";
+  const iss = calibrationCheck(a);
+  assert.ok(iss.some(i => /encabeza el diferencial/.test(i.explicacion)), JSON.stringify(iss));
+  const ok = a.replace("Muy baja <30 %", "Moderada 60-85 %");
+  assert.ok(!calibrationCheck(ok).some(i => /encabeza/.test(i.explicacion)));
+});
+await t("Texto: «63 a ños» se muestra como «63 años»", () => {
+  assert.ok(renderMarkdown("Mujer de 63 a ños con DM2.").includes("63 años"));
 });
 
 console.log("Sintaxis");

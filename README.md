@@ -205,6 +205,12 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.5
+- Corregido un error de clasificación que venía desde versiones antiguas: las revisiones narrativas y los reportes de caso salían como "Otro diseño, sin clasificar". Además, las guías y consensos que PubMed indexa como "Review" se reconocen por el título.
+- Las frases que cita la revisión automática ya no se cortan a la mitad de un número, así que corregirlas no deja basura en el texto, como "(PMID …).78])".
+- Calibración: la página señala un diferencial ordenado al revés de su confianza. La junta separa la probabilidad clínica de un diagnóstico del nivel de la evidencia, que limita las recomendaciones.
+- "63 a ños" se muestra como "63 años".
+
 ### 3.4
 - Topes de tiempo en el consejo de revisión: citas 2 min, revisores 7 min, réplica 2.5 min. Un revisor que no responde a tiempo se omite, se entrega el análisis y el aviso de capacidad lo indica. Antes podía quedarse reintentando más de una hora.
 - Los revisores que fallan se reintentan en paralelo, no uno por uno, y solo si queda tiempo.

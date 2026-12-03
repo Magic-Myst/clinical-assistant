@@ -64,7 +64,7 @@ export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escri
 Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóstico de entrada; lectura alternativa de marcadores muy alterados. Si no aplica, dilo en una línea.
 ## 3. Diagnóstico diferencial
 Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
-% del diferencial: hipótesis que compiten suman ≤100%. "Alta" solo con evidencia N0/N1. Una "ALERTA de patrón" de los CÁLCULOS entra al diferencial.
+% del diferencial = probabilidad clínica; compiten ≤100%, ordenadas por confianza. La evidencia limita recomendaciones, no esa probabilidad; "Alta" solo con N0/N1 o prueba confirmatoria. Una "ALERTA de patrón" de los CÁLCULOS entra al diferencial.
 Si hay CANDIDATOS DE INVESTIGACIÓN PROFUNDA, cada uno aparece en la tabla o en una línea "Candidato P2c no incluido: [entidad] — razón".
 Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiado del caso que la descarta»". Si ningún dato del caso la descarta, no la pongas como descartada.
 ## 4. Lo que dice la evidencia

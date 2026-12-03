@@ -33,7 +33,7 @@ function inline(s) {
 }
 
 export function renderMarkdown(md) {
-  const lines = md.replace(/\r/g, "").split("\n");
+  const lines = md.replace(/\r/g, "").replace(/\ba\s+ños\b/g, "años").replace(/\ba\s+ño\b/g, "año").split("\n");
   const html = []; let i = 0;
   while (i < lines.length) {
     const l = lines[i];

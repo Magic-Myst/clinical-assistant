@@ -16,7 +16,8 @@ const LEVELS = [
   { rank: 5, key: "rev", label: "Revisión narrativa", grade: "⊕○○○ (contexto)", ntier: "contexto, no sostiene recomendación", match: /^review$|scoping review/i },
   { rank: 6, key: "caso", label: "Reporte de caso", grade: "⊕○○○", ntier: "N3", match: /case reports/i },
 ];
-const OTHER = { rank: 5, key: "otro", label: "Otro diseño", grade: "sin clasificar", ntier: "N3" };
+// Rango 9: cualquier diseño identificado (revisión, reporte de caso…) debe poder reemplazarlo.
+const OTHER = { rank: 9, key: "otro", label: "Otro diseño", grade: "sin clasificar", ntier: "N3" };
 
 export function classify(pubTypes) {
   let best = OTHER;
@@ -118,6 +119,8 @@ export function parsePubmedXML(doc) {
     if (lang === "spa") flags.push("en español");
 
     let lv = classify(pubTypes);
+    // Guías y consensos que PubMed indexa solo como "Review" o "Journal Article": se reconocen por el título.
+    if (lv.rank > 1 && /\b(guidelines?|consensus (statement|meeting|conference|report|recommendations)|position statement|practice recommendations|standards of (medical )?care)\b/i.test(title)) lv = LEVELS[0];
     // Una "revisión sistemática" sin búsqueda sistemática ni metaanálisis en el resumen se trata como revisión narrativa.
     const absAll = title + " " + parts.map(p => p.text).join(" ");
     if (lv.key === "ma" && !/systematic|meta-?analy|pooled|prisma|searched|databases|medline|embase|cochrane/i.test(absAll)) lv = LEVELS.find(l => l.key === "rev");

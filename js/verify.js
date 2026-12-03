@@ -35,7 +35,7 @@ export function codeChecks(analysis, { caseText = "", articles = [] } = {}) {
     if (/descartad/i.test(line) && !isHeader && /^descartad/i.test(bare)) {
       const quotes = [...line.matchAll(/[«"“]([^»"”]{4,})[»"”]/g)].map(m => m[1]);
       if (!quotes.length) {
-        issues.push({ tipo: "descartado_sin_dato", cita: line.replace(/^[-*\s]+/, "").slice(0, 160),
+        issues.push({ tipo: "descartado_sin_dato", cita: clip(line.replace(/^[-*\s]+/, ""), 160),
           explicacion: "Se descarta una entidad sin citar el dato del caso que la descarta." });
       }
       for (const q of quotes) {
@@ -47,7 +47,7 @@ export function codeChecks(analysis, { caseText = "", articles = [] } = {}) {
     if (/\bN0\b/.test(line)) {
       for (const m of line.matchAll(/PMID\s*:?\s*(\d{5,9})/gi)) {
         const t = tiers.get(m[1]);
-        if (t && t !== "N0") issues.push({ tipo: "nivel_inflado", cita: line.replace(/^[-*\s]+/, "").slice(0, 160),
+        if (t && t !== "N0") issues.push({ tipo: "nivel_inflado", cita: clip(line.replace(/^[-*\s]+/, ""), 160),
           explicacion: `Se presenta como N0 (estándar de guía) un artículo que la página clasificó como ${t}.` });
       }
     }
@@ -71,9 +71,19 @@ export function calibrationCheck(analysis, tiers = new Map()) {
     if (/\bAlta\b/i.test(r)) {
       const ids = [...r.matchAll(/(?:PMID\s*:?\s*)?\b(\d{7,9})\b/g)].map(x => x[1]).filter(id => tiers.has(id));
       const strong = ids.some(id => /N0|N1/.test(tiers.get(id))) || /\bN0\b|\bN1\b/.test(r) && !ids.length;
-      if (!strong && (ids.length || /\bN[23]\b/.test(r))) issues.push({ tipo: "calibracion", cita: (r.match(/Confianza[^|]*Alta[^|]*/i) || r.match(/\bAlta\b[^|]*/i))[0].trim().slice(0, 120),
+      if (!strong && (ids.length || /\bN[23]\b/.test(r))) issues.push({ tipo: "calibracion", cita: (r.match(/Confianza[^|]*Alta[^|]*/i) || r.match(/\bAlta\b[^|]*/i))[0].trim().slice(0, 120).replace(/\s\S*$/, ""),
         explicacion: "Confianza alta apoyada solo en evidencia de bajo nivel (N2/N3): la confianza no puede superar la certeza de la evidencia.", reemplazo: "" });
     }
+  }
+  // El orden del diferencial y su confianza deben coincidir: la primera hipótesis no puede ser la menos probable.
+  const BAND = [[/muy baja/i, 0], [/\bbaja\b/i, 1], [/moderada/i, 2], [/\balta\b/i, 3]];
+  const band = r => { for (const [re, v] of BAND) if (re.test(r)) return v; return -1; };
+  const bands = rows.map(r => ({ r, b: band(r.split("|").slice(-4).join("|")) })).filter(x => x.b >= 0);
+  if (bands.length >= 2 && bands.slice(1).some(x => x.b > bands[0].b)) {
+    const first = bands[0].r.split("|").map(c => c.trim()).filter(Boolean)[0] || "";
+    const hit = bands[0].r.match(/Muy baja[^|]*|\bBaja\b[^|]*|Moderada[^|]*/i);
+    if (hit) issues.push({ tipo: "calibracion", cita: hit[0].trim(), reemplazo: "",
+      explicacion: `«${first}» encabeza el diferencial y guía el plan, pero tiene menor confianza que hipótesis de más abajo. La confianza de un diagnóstico es su probabilidad clínica según el cuadro; el nivel de la evidencia limita la fuerza de las recomendaciones, no esa probabilidad.` });
   }
   const total = lows.reduce((t, x) => t + x.low, 0);
   if (lows.length >= 2 && total > 105) {
@@ -86,6 +96,9 @@ export function calibrationCheck(analysis, tiers = new Map()) {
 
 
 // fixes: [{cita, reemplazo, tipo, explicacion}] → aplica las que encuentra.
+// Recorta una frase citada sin partir una palabra ni un número (una cita cortada a la mitad deja basura al corregirla).
+function clip(s, n) { s = String(s); if (s.length <= n) return s; const c = s.slice(0, n); const sp = c.search(/\s\S*$/); return sp > n * 0.6 ? c.slice(0, sp) : c; }
+
 export function applyFixes(text, fixes) {
   let out = text; const applied = [], notFound = [];
   for (const f of fixes) {
@@ -94,6 +107,11 @@ export function applyFixes(text, fixes) {
     if (pos === -1) { notFound.push(f); continue; }
     const rep = (f.reemplazo || "").trim();
     let after = out.slice(pos.end);
+    if (/\w$/.test(f.cita.trim()) && /^\w/.test(after)) {
+      after = after.replace(/^\w+/, "");
+      const close = (after.match(/^[\])}.,;:]+/) || [""])[0];
+      if (close && rep.endsWith(close)) after = after.slice(close.length);
+    }
     // Si el reemplazo ya incluye el texto que sigue a la cita, no se repite ("…diagnóstico. para avanzar en el diagnóstico.")
     for (let k = Math.min(rep.length, after.length, 200); k >= 6; k--) {
       const tail = norm(rep.slice(rep.length - k)), head = norm(after.slice(0, k));
@@ -130,7 +148,7 @@ export function numberGate(analysis, articles = []) {
       const v = parseFloat((m[1] || m[2]).replace(",", "."));
       if (!Number.isFinite(v) || v === 0) continue;
       const found = srcNums.some(x => Math.abs(x - v) < 0.051 || Math.abs(x * 100 - v) < 0.6 || Math.abs(x - v * 100) < 0.6);
-      if (!found) issues.push({ tipo: "cita_desviada", cita: raw.replace(/^[-*\s]+/, "").slice(0, 200),
+      if (!found) issues.push({ tipo: "cita_desviada", cita: clip(raw.replace(/^[-*\s]+/, ""), 200),
         explicacion: `La cifra ${m[1] || m[2]} no aparece en el resumen de PMID ${ids.join(", ")}.` });
     }
   }
@@ -142,7 +160,7 @@ export function numberGate(analysis, articles = []) {
 export function quoteGate(md, sourceText) {
   const issues = [];
   for (const m of md.matchAll(/«([^»]{8,})»/g)) {
-    if (findLoose(sourceText, m[1]) === -1) issues.push({ tipo: "frase_no_textual", cita: m[1].slice(0, 200), explicacion: "Se presenta como frase del resumen, pero no aparece en él." });
+    if (findLoose(sourceText, m[1]) === -1) issues.push({ tipo: "frase_no_textual", cita: clip(m[1], 200), explicacion: "Se presenta como frase del resumen, pero no aparece en él." });
   }
   return issues;
 }
@@ -156,7 +174,7 @@ export function statGate(md, sourceText) {
       const v = parseFloat((m[1] || m[2]).replace(",", "."));
       if (!Number.isFinite(v) || v === 0) continue;
       if (!nums.some(x => Math.abs(x - v) < 0.051 || Math.abs(x * 100 - v) < 0.6 || Math.abs(x - v * 100) < 0.6))
-        issues.push({ tipo: "cita_desviada", cita: line.replace(/^[-*|\s]+/, "").slice(0, 200), explicacion: `La cifra ${m[1] || m[2]} no aparece en el resumen del artículo.` });
+        issues.push({ tipo: "cita_desviada", cita: clip(line.replace(/^[-*|\s]+/, ""), 200), explicacion: `La cifra ${m[1] || m[2]} no aparece en el resumen del artículo.` });
     }
   }
   return issues.filter((x, i, arr) => arr.findIndex(y => y.cita === x.cita) === i);

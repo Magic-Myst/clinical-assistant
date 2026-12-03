@@ -1,14 +1,14 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.4";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.4";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.4";
-import * as P from "./prompts.js?v=3.4";
-import { deidentify } from "./deid.js?v=3.4";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.4";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.4";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.4";
-import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.4";
-import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.4";
-import { shrinkImage } from "./images.js?v=3.4";
+import { loadSettings, saveSettings } from "./config.js?v=3.5";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.5";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.5";
+import * as P from "./prompts.js?v=3.5";
+import { deidentify } from "./deid.js?v=3.5";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.5";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.5";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.5";
+import { calcsBlock, bayes, gradeAssess, GRADE_SYM } from "./labs.js?v=3.5";
+import { isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.5";
+import { shrinkImage } from "./images.js?v=3.5";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
