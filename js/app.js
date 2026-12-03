@@ -1,19 +1,19 @@
-import { loadSettings, saveSettings } from "./config.js?v=3.14";
-import { createClient, parseJSONLoose } from "./ai.js?v=3.14";
-import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.14";
-import * as P from "./prompts.js?v=3.14";
-import { deidentify } from "./deid.js?v=3.14";
-import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.14";
-import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.14";
-import { EXAM_CASES, scoreExam } from "./exam.js?v=3.14";
-import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.14";
-import { safetyFixes } from "./safety.js?v=3.14";
-import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.14";
-import { citationGate, renderMarkdown } from "./markdown.js?v=3.14";
-import { CALCULATORS, runCalculator } from "./calculators.js?v=3.14";
-import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.14";
-import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.14";
-import { shrinkImage } from "./images.js?v=3.14";
+import { loadSettings, saveSettings } from "./config.js?v=3.15";
+import { createClient, parseJSONLoose } from "./ai.js?v=3.15";
+import { createSources, buildQueries, labelInteractions, instrumentFor } from "./sources.js?v=3.15";
+import * as P from "./prompts.js?v=3.15";
+import { deidentify } from "./deid.js?v=3.15";
+import { NOT_EXPERIMENTAL, PROBLEM, patternSearches, patternKeyTest } from "./patterns.js?v=3.15";
+import { ROLE_IDS, TASKS, catOf, getAssign, setAssign, resetAssign, repGet, repUpdate, repScore, repReset, repSeedFromExam, examGet, examSet, examReset, bestAssignment } from "./roles.js?v=3.15";
+import { EXAM_CASES, scoreExam } from "./exam.js?v=3.15";
+import { fetchCitations, impactText, keyFindings, pubmedSearchURL, toBibTeX, toRIS, vancouver } from "./scholar.js?v=3.15";
+import { safetyFixes } from "./safety.js?v=3.15";
+import { drugsFromText, translateQuery, looksSpanish } from "./dict.js?v=3.15";
+import { citationGate, renderMarkdown } from "./markdown.js?v=3.15";
+import { CALCULATORS, runCalculator } from "./calculators.js?v=3.15";
+import { calcsBlock, bayes, criticalMissing, gradeAssess, GRADE_SYM } from "./labs.js?v=3.15";
+import { calibrationCheck, doseLock, refutedCiteClaim, removesClinicalContent, isPatientClaim, codeChecks, applyFixes, findLoose, quoteGate, statGate } from "./verify.js?v=3.15";
+import { shrinkImage } from "./images.js?v=3.15";
 export const APP_VERSION = "3.1";
 
 // ---------------- Estado y utilidades ----------------
@@ -1424,7 +1424,7 @@ $("aj-probar").onclick = async () => {
   const have = new Set(Object.values(t).flat().map(x => String(x).split(" ")[0]));
   const conn = Object.keys(SRC).filter(k => have.has(k)).map(k => SRC[k]), miss = Object.keys(SRC).filter(k => !have.has(k)).map(k => SRC[k]);
   show($("aj-estado"), h.ok
-    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de NVIDIA: ${esc(h.nvidia || "no informado")}${/401|403/.test(h.nvidia || "") ? " (la clave venció o no es válida: genere otra en build.nvidia.com y reemplácela en Cloudflare)" : ""}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.16", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
+    ? `Conexión correcta. Fuentes de IA conectadas: ${esc(conn.join(", ") || "ninguna")}${miss.length ? `; sin conectar: ${esc(miss.join(", "))}` : ""}. Redacta: ${esc((t.main || h.providers || []).join(", ") || "ninguno")}. Consejo: ${esc(Object.keys(t).filter(k => k === "verify" || /^council_/.test(k)).map(k => (t[k] || [])[0] || "sin modelo disponible").join("; ") || "no configurado")}. Imágenes: ${esc([...(t.vision_a || []).slice(0, 1), ...(t.vision_b || []).slice(0, 1)].join(" y ") || "no configurado")}. Catálogo de NVIDIA: ${esc(h.nvidia || "no informado")}${/401|403/.test(h.nvidia || "") ? " (la clave venció o no es válida: genere otra en build.nvidia.com y reemplácela en Cloudflare)" : ""}${(h.nvidia_ids || []).length ? ` (${esc(h.nvidia_ids.join(", "))})` : ""}. Modelos gratuitos de OpenRouter: ${esc(h.openrouter_free || "no informado")}${(h.openrouter_free_ids || []).length ? ` (${esc(h.openrouter_free_ids.join(", "))})` : ""}. Clave de NCBI: ${h.ncbi_key ? "sí" : "no, es opcional"}.${(h.version || "").localeCompare("1.16", undefined, { numeric: true }) >= 0 ? "" : " El Worker tiene una versión anterior: actualícelo para sumar GPT y la lista automática de modelos gratuitos."}`
     : h.reason === "codigo" ? "El Worker respondió, pero el código de acceso no coincide." : "No se pudo conectar con el Worker.", h.ok ? "ok" : "alert");
   if (!h.ok || (h.version || "").localeCompare("1.18", undefined, { numeric: true }) < 0) return;
   // Prueba real de los modelos de Cloudflare: cada uno recibe una consulta mínima.
@@ -1433,6 +1433,8 @@ $("aj-probar").onclick = async () => {
   const entries = Object.entries(pr.probe || {});
   const okM = entries.filter(([, v]) => v === "responde").map(([m]) => m.split("/").pop());
   const bad = entries.filter(([, v]) => v !== "responde");
+  const quota = pr.cloudflare_cuota || (bad.length && bad.every(([, v]) => /4006|daily free allocation|cuota diaria/i.test(v)));
+  if (quota) { p.textContent = "La IA de Cloudflare agotó su cuota gratuita de hoy (la usa sobre todo el examen de revisores). Se renueva a las 18:00, hora del centro de México. Mientras tanto el consejo usa Groq, Gemini y NVIDIA: los análisis funcionan, quizá un poco más lentos."; return; }
   p.textContent = entries.length ? `Modelos de Cloudflare que responden: ${okM.length} de ${entries.length} (${okM.join(", ") || "ninguno"}).${bad.length ? ` No responden, se saltan solos: ${bad.map(([m, v]) => `${m.split("/").pop()} (${v.replace(/^error:\s*/, "").slice(0, 90)})`).join("; ")}.` : ""}` : "No se pudo hacer la prueba de modelos.";
 };
 $("aj-copiar").onclick = async () => {
@@ -1443,10 +1445,11 @@ $("aj-copiar").onclick = async () => {
 
 // ---------- Revisores del consejo: asignación, examen y reputación ----------
 const CATL = Object.fromEntries(ROLE_IDS.map(r => [r, P.ROLES[r][0]]));
+const baseOf = m => String(m || "").toLowerCase().replace(/^@cf\//, "").split("/").pop().replace(/:free$|-instruct.*$|-fp8.*$/, "");
 const shortModel = m => String(m || "").split("/").pop().replace(/-instruct.*$|-fp8.*$|:free$/, "");
 function rolesLine() {
   const a = getAssign(STORE); const ex = examGet(STORE);
-  const model = t => shortModel(ex.results?.[t]?.model) || ({ verify: "Qwen 3.8 (Groq)", council_b: "Gemini Flash-Lite", council_c: "GPT-OSS 120B", council_d: "DeepSeek (NVIDIA)", council_e: "Kimi K2 (NVIDIA)", council_f: "Qwen 3.8 (Cloudflare)" })[t] || t;
+  const model = t => shortModel(ex.results?.[t]?.model) || ({ verify: "Qwen 3.8 (Groq)", council_b: "Gemini Flash-Lite", council_c: "GPT-OSS 120B", council_d: "DeepSeek o Qwen grande (NVIDIA)", council_e: "Kimi K2 u otro grande (NVIDIA)", council_f: "Sexto modelo grande (NVIDIA)" })[t] || t;
   $("roles-now").innerHTML = `<p class="hint">${a.source === "examen" ? `Asignación por examen del ${esc(a.date)}.` : a.source === "examen parcial" ? `Asignación por examen parcial del ${esc(a.date)} (${a.done} de 6 modelos medidos).` : "Asignación inicial (suposición, sin examen todavía)."}</p>
     <table class="roles"><thead><tr><th scope="col">Función</th><th scope="col">Modelo</th></tr></thead><tbody>${ROLE_IDS.map(r => `<tr><td>${esc(CATL[r])}</td><td>${esc(model(a.map[r]))}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -1475,6 +1478,8 @@ $("exam-run").onclick = async () => {
       try {
         const r = await client.chat({ task, system: P.VERIFY, json: true, maxTokens: 1500, user, deadline: Date.now() + 150000 }, secs => { $("exam-state").textContent = `${waitText(secs)} (${done} de ${total})`; });
         let probs = []; try { probs = (parseJSONLoose(r.content).problemas || []).filter(p => p && p.cita); } catch { /* respuesta no válida: cuenta como nada encontrado */ }
+        // Si detrás de la tarea respondió otro modelo (un respaldo), los casos previos eran de otro modelo: se empieza de nuevo.
+        const prev = st.results[task]; if (prev && prev.model && baseOf(prev.model) !== baseOf(r.model)) { done -= Object.keys(prev.cases || {}).length; st.results[task] = null; }
         st.results[task] = st.results[task] || { cases: {} }; st.results[task].model = r.model; st.results[task].cases[c.id] = probs.map(p => ({ cita: p.cita, tipo: p.tipo || "" }));
         done++; examSet(STORE, st);
       } catch (e) { onAuthError(e); /* este modelo no respondió ahora; se reintenta al continuar */ }

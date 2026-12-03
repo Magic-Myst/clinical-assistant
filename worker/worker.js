@@ -50,6 +50,11 @@ const CF = { // Workers AI: modelos que respondieron en la prueba real (DeepSeek
   gptoss: "@cf/openai/gpt-oss-120b", gptoss20: "@cf/openai/gpt-oss-20b", qwen: "@cf/qwen/qwen3.8-27b", gemma: "@cf/google/gemma-4-26b-a4b-it",
   glm: "@cf/zai-org/glm-4.7-flash", mistral: "@cf/mistralai/mistral-small-3.1-24b-instruct", scout: "@cf/meta/llama-4-scout-17b-16e-instruct",
 };
+const NVP = { // patrones del catálogo de NVIDIA (sin Nemotron: no terminó los casos complejos en las pruebas)
+  deepseek: "deepseek-(v4|v3\\.2|v3\\.1|r1)", kimi: "kimi-k2", glm: "glm-?(5|4\\.7)",
+  qwenBig: "qwen3[^/]*(235b|397b|480b|next-80b)|qwen3\\.5-(397|122)b",
+  big: "mistral-large|llama-3\\.1-405b|llama-4-maverick|mistral-medium|magistral|minimax|step-3",
+};
 const DEFAULT_PROVIDERS = {
   // Redactor: Gemini Flash razonando; GPT-OSS 120B en Groq y en Workers AI; DeepSeek de NVIDIA; luego respaldos.
   main: [{ ...gem("gemini-flash-latest"), extra: { reasoning_effort: "medium" } }, groq("openai/gpt-oss-120b", { reasoning_effort: "medium" }), cf(CF.gptoss),
@@ -59,9 +64,10 @@ const DEFAULT_PROVIDERS = {
   verify: [groq("qwen/qwen3.8-27b"), cf(CF.qwen)],                                                      // Qwen 3.8 (el mejor del examen)
   council_b: [gem("gemini-flash-lite-latest"), gem("gemini-flash-latest"), cf(CF.gemma)],               // Google (el más preciso)
   council_c: [cf(CF.gptoss), groq("openai/gpt-oss-120b")],                                              // OpenAI GPT-OSS 120B
-  council_d: [nvp("deepseek-v3\\.2|deepseek-v4|deepseek-v3\\.1"), nvp("glm-?4\\.7|glm-?5"), cf(CF.glm)], // DeepSeek (NVIDIA); respaldo GLM
-  council_e: [nvp("kimi-k2"), nvp("glm-?4\\.7|glm-?5"), cf(CF.glm)],                                   // Kimi K2 (NVIDIA); respaldo GLM
-  council_f: [cf(CF.qwen), groq("qwen/qwen3.8-27b")],                                                   // Qwen otra vez, con otra función (vota una vez)
+  // NVIDIA: el catálogo de cada cuenta cambia; se toma el primer modelo grande que exista, por orden de preferencia.
+  council_d: [nvp(NVP.deepseek), nvp(NVP.qwenBig), nvp(NVP.glm), cf(CF.glm)],                           // DeepSeek; si no hay, Qwen grande; luego GLM
+  council_e: [nvp(NVP.kimi), nvp(NVP.big), nvp(NVP.glm), cf(CF.glm)],                                   // Kimi K2; si no hay, otro modelo grande; luego GLM
+  council_f: [nvp(NVP.big), nvp(NVP.qwenBig), cf(CF.qwen), groq("qwen/qwen3.8-27b")],                   // un sexto modelo grande de NVIDIA; si no, Qwen otra vez (vota una vez)
   vision_a: [groq("qwen/qwen3.8-27b"), groq("meta-models/muse-spark-open"), or("openrouter/free")],
   vision_b: [gem("gemini-flash-latest"), gem("gemini-flash-lite-latest"), or("openrouter/free")],
 };
@@ -70,6 +76,11 @@ const DEFAULT_PROVIDERS = {
 const DEAD = new Map();
 export const _resetDead = () => DEAD.clear(); // solo para pruebas
 const GONE = /deprecat|not available|not found|no such model|unknown model|invalid model|does not exist|\b50(07|28|35)\b/i;
+// Cuota diaria gratuita de Workers AI (10 000 "neuronas"): al agotarse, Cloudflare se salta hasta las 00:00 UTC (18:00 en México).
+let CF_QUOTA_UNTIL = 0;
+export const _resetCfQuota = () => { CF_QUOTA_UNTIL = 0; };
+const nextUtcMidnight = () => { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.getTime(); };
+const cfQuotaOut = () => Date.now() < CF_QUOTA_UNTIL;
 const isDead = m => { const d = DEAD.get(m); if (d && d.until > Date.now()) return d.why; if (d) DEAD.delete(m); return ""; };
 
 // Lista de modelos gratuitos de OpenRouter, consultada cada 6 horas (es pública, no gasta cuota).
@@ -264,7 +275,8 @@ async function callProvider(p, env, body) {
       return { status: content ? 200 : 502, data: { model: p.model, choices: [{ message: { content }, finish_reason: out?.choices?.[0]?.finish_reason || null }], usage: out?.usage || null }, wait: null };
     } catch (e) {
       const msg = String(e?.message || e);
-      if (GONE.test(msg)) DEAD.set(p.model, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) });
+      if (/\b4006\b|daily free allocation/i.test(msg)) CF_QUOTA_UNTIL = nextUtcMidnight();
+      else if (GONE.test(msg)) DEAD.set(p.model, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) });
       return { status: /limit|neuron|quota|429/i.test(msg) ? 429 : 502, data: { error: { message: msg } }, wait: null };
     }
   }
@@ -305,7 +317,7 @@ async function handleChat(req, env, cors) {
     .filter(p => !(p.text && budget.images))                  // los de solo texto no leen imágenes
     .filter(p => !(p.maxChars && budget.text > p.maxChars))   // los de consulta corta no reciben textos largos
     .filter(p => !(typeof input.avoid === "string" && input.avoid && baseModel(p.model) === baseModel(input.avoid))) // un revisor no puede ser el redactor (aunque venga de otro proveedor)
-    .filter(p => !(p.name === "cloudflare" && isDead(p.model)));                                 // retirados: no se intentan
+    .filter(p => !(p.name === "cloudflare" && (isDead(p.model) || cfQuotaOut())));                                 // retirados: no se intentan
   if (!list.length) return json({ error: `No hay proveedor configurado para la tarea "${task}" (revise las claves GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY u OPENROUTER_API_KEY).` }, 503, cors);
 
   let minWait = null; const errors = [];
@@ -365,19 +377,20 @@ export default {
     if (path === "/api/health" && new URL(req.url).searchParams.get("probe") === "1" && env.AI) {
       // Prueba real de cada modelo de Workers AI (consulta mínima): dice cuáles responden y descarta los retirados.
       const models = [...new Set(Object.values(DEFAULT_PROVIDERS).flat().filter(p => p.name === "cloudflare").map(p => p.model))];
+      if (cfQuotaOut()) return json({ ok: true, version: "1.22", cloudflare_cuota: new Date(CF_QUOTA_UNTIL).toISOString(), probe: Object.fromEntries(models.map(m => [m, "cuota diaria agotada"])) }, 200, cors);
       const res = await Promise.all(models.map(async m => {
         try { const out = await env.AI.run(m, { messages: [{ role: "user", content: "Responde solo: OK" }], max_tokens: 16 });
           DEAD.delete(m); return [m, out ? "responde" : "sin respuesta"]; }
-        catch (e) { const msg = String(e?.message || e); if (GONE.test(msg)) DEAD.set(m, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) }); return [m, "error: " + msg.slice(0, 140)]; }
+        catch (e) { const msg = String(e?.message || e); if (/\b4006\b|daily free allocation/i.test(msg)) CF_QUOTA_UNTIL = nextUtcMidnight(); else if (GONE.test(msg)) DEAD.set(m, { until: Date.now() + 24 * 3600e3, why: msg.slice(0, 120) }); return [m, "error: " + msg.slice(0, 140)]; }
       }));
-      return json({ ok: true, version: "1.21", probe: Object.fromEntries(res) }, 200, cors);
+      return json({ ok: true, version: "1.22", probe: Object.fromEntries(res) }, 200, cors);
     }
     if (path === "/api/health") {
       const byTask = {};
       for (const t of tasksOf(env)) byTask[t] = (await resolveFree(providers(env, t), env)).map(p => `${p.name} (${p.model})`);
       const resolved = {}; for (const t of tasksOf(env)) resolved[t] = await resolveFree(providers(env, t), env);
       const compact = Object.keys(resolved).filter(t => resolved[t].length && resolved[t][0].maxChars); // tareas que reciben la versión corta
-      return json({ ok: true, version: "1.21", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", nvidia: env.NVIDIA_API_KEY ? NVCAT.status : "sin clave", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
+      return json({ ok: true, version: "1.22", compact_tasks: compact, openrouter_free: env.OPENROUTER_API_KEY ? FREE.status : "sin clave de OpenRouter", openrouter_free_ids: FREE.ids, github_models: env.GITHUB_MODELS_TOKEN ? GHCAT.status : "sin token", nvidia: env.NVIDIA_API_KEY ? NVCAT.status : "sin clave", nvidia_ids: NVCAT.ids, cloudflare_cuota: cfQuotaOut() ? new Date(CF_QUOTA_UNTIL).toISOString() : "", providers: byTask.main, tasks: byTask, ncbi_key: !!env.NCBI_API_KEY }, 200, cors);
     }
     if (path === "/api/chat" && req.method === "POST") return handleChat(req, env, cors);
     if (path === "/api/proxy" && req.method === "GET") return handleProxy(req, env, cors);

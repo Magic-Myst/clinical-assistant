@@ -6,7 +6,7 @@ export const ROLE_IDS = ["seguridad", "farmacologia", "evidencia", "diagnostico"
 export const TASKS = ["verify", "council_b", "council_c", "council_d", "council_e", "council_f"];
 
 // Suposición inicial (antes del examen): lo que exige más conocimiento médico, a los modelos más grandes.
-// verify = Qwen 3.8 (Groq); council_b = Gemini Flash-Lite; council_c = GPT-OSS 120B; council_d = DeepSeek (NVIDIA); council_e = Kimi K2 (NVIDIA); council_f = Qwen 3.8 (Cloudflare).
+// verify = Qwen 3.8 (Groq); council_b = Gemini Flash-Lite; council_c = GPT-OSS 120B; council_d/e/f = modelos grandes de NVIDIA (con respaldo).
 // Primer examen (3 dic 2026): Qwen el mejor en todo y Gemini el más preciso en farmacología.
 export const DEFAULT_ASSIGN = { seguridad: "verify", farmacologia: "council_b", diagnostico: "council_d", evidencia: "council_c", decision: "council_e", integridad: "council_f" };
 
@@ -26,7 +26,7 @@ const write = (store, k, v) => { try { store.setItem(k, JSON.stringify(v)); } ca
 
 // Versión del consejo: en la 2 cambiaron los modelos de council_c a council_f (Worker 1.21). Las asignaciones y los
 // resultados del examen de esas tareas ya no aplican; los de verify (Qwen) y council_b (Gemini) se conservan.
-export const COUNCIL_V = 2;
+export const COUNCIL_V = 3; // 3: el examen de hoy mezcló el Worker viejo y el nuevo en las tareas c a f
 const SAME_SINCE_V1 = ["verify", "council_b"];
 export function getAssign(store) {
   const a = read(store, KEY_ASSIGN, null);

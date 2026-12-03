@@ -1,4 +1,4 @@
-import { journalTier, TOP_JOURNALS_FILTER } from "./scholar.js?v=3.14";
+import { journalTier, TOP_JOURNALS_FILTER } from "./scholar.js?v=3.15";
 // Búsqueda en vivo: PubMed (E-utilities), ClinicalTrials.gov (API v2) y Europe PMC (preprints).
 // Este módulo no usa IA. Recibe una función getText(url) para poder pasar por el Worker
 // y un parseXML(texto) (DOMParser en el navegador) para leer las respuestas de PubMed.

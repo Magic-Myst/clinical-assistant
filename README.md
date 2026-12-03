@@ -205,6 +205,11 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.15 (Worker 1.22)
+- La cuenta de NVIDIA no tiene DeepSeek ni Kimi (19 modelos). Por eso los puestos de NVIDIA toman el primer modelo grande que exista, en este orden: DeepSeek, luego Qwen grande, luego GLM; Kimi, luego Mistral Large / Llama 405B / Maverick, luego GLM. Nemotron no entra. Se agrega un sexto puesto de NVIDIA en lugar del segundo Qwen. "Probar conexión" muestra la lista de modelos de la cuenta.
+- Cuota diaria de Cloudflare (10 000 neuronas): cuando se agota, Cloudflare se salta hasta las 18:00 (hora del centro de México) y la página lo explica en lugar de mostrar errores.
+- Examen: si una tarea responde con un modelo de respaldo distinto, sus casos se reinician, para no mezclar modelos. Se descartan los resultados de hoy de las tareas c a f, que mezclaron el Worker viejo y el nuevo.
+
 ### 3.14 (Worker 1.21): consejo de cinco modelos fuertes
 - Se retiran del consejo Nemotron, Mistral Small, GPT-OSS 20B, Llama 4 Scout y los "gratuitos al azar" de OpenRouter. Si un modelo fuerte falla, su lugar queda vacío y se avisa: mejor un hueco que una voz que objeta en falso.
 - El consejo queda así: Qwen 3.8 en Groq (seguridad), Gemini Flash-Lite (farmacología), GPT-OSS 120B (evidencia), DeepSeek V3.2 por NVIDIA (diagnóstico), Kimi K2 por NVIDIA (decisión) y Qwen 3.8 en Cloudflare (integridad). GLM 4.7 es el respaldo de los dos de NVIDIA.
