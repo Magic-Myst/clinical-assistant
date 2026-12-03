@@ -8,17 +8,20 @@ jobs:
         run: |
           set +e
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
-          get() { curl -sL -A "$UA" -m 90 --compressed -H "Accept-Language: es-MX,es" -o "$1" "$2"; echo "== $2 -> $? $(wc -c < $1) bytes"; }
-          get imss.html "https://www.imss.gob.mx/profesionales-salud/cuadros-basicos/medicamentos"; head -c 900 imss.html; echo
-          get dof.html "https://dof.gob.mx/index_111.php?year=2025&month=04&day=26"; grep -oiE 'nota_detalle\.php\?codigo=[0-9]+[^"]*"[^<]{0,40}<?[^<]{0,200}' dof.html | grep -i -B1 -A1 "compendio\|salubridad" | head; grep -oiE 'codigo=[0-9]+' dof.html | sort -u | head -80 | tr '\n' ' '; echo
-          get dof2.html "https://www.dof.gob.mx/index.php?year=2025&month=04&day=26"; grep -i -o '.\{200\}Compendio.\{200\}' dof2.html | head -5
-          get cof.html "https://www.gob.mx/cofepris/articulos/cofepris-presenta-visor-de-registros-sanitarios-de-medicamentos"; grep -oiE 'href="[^"]*(cofepris|tramites|visor|BRSDM)[^"]*"' cof.html | sort -u | head -30
-          for u in "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/" "https://tramiteselectronicos02.cofepris.gob.mx/brsdm/default.aspx" "https://tramiteselectronicos02.cofepris.gob.mx/BuscadorPublicoRegistrosSanitarios/BusquedaRegistroSanitario.aspx"; do get x.html "$u"; head -c 400 x.html; echo; done
-          get sidof.html "https://sidof.segob.gob.mx/notas/docFuente/5787137"; echo; python3 - <<'PY'
+          get() { curl -sL -A "$UA" -m 180 --compressed -H "Accept-Language: es-MX,es" -c cj -b cj -o "$1" "$2"; echo "== $2 -> $? $(wc -c < $1) bytes"; }
+          get brsdm.html "https://tramiteselectronicos02.cofepris.gob.mx/BRSDM/"
+          sed -e 's/<script[^>]*>[^<]*<\/script>//g' brsdm.html | grep -oiE '<(form|input|select|option|a|script|button|iframe)[^>]*>' | head -60
+          grep -oiE '(url|ajax|fetch|\.ashx|\.asmx|api/)[^"'"'"' ]{0,120}' brsdm.html | head -30
+          get reg.html "https://registros.cofepris.gob.mx/"; head -c 3000 reg.html; echo; grep -oiE '(src|href)="[^"]+"' reg.html | head -30
+          get base.html "https://sidof.segob.gob.mx/notas/docFuente/5755957"
+          python3 - <<'PY'
           import re,html
-          s=open("sidof.html",encoding="utf-8",errors="ignore").read()
-          t=re.sub(r"<[^>]+>"," ",s); t=html.unescape(re.sub(r"\s+"," ",t))
-          i=t.find("Generalidades"); print("SIDOF texto:", len(t)); print(t[max(0,i-2500):i+1500])
-          print("TABLAS:", s.count("<table"), "TR:", s.count("<tr"))
-          m=s.find("<table"); print(s[m:m+3000])
+          s=open("base.html",encoding="utf-8",errors="ignore").read()
+          t=html.unescape(re.sub(r"\s+"," ",re.sub(r"<[^>]+>"," ",s)))
+          print("BASE texto:", len(t), "tablas:", s.count("<table"))
+          print(t[:1500])
+          for k in ["METFORMINA","EMPAGLIFLOZINA","SEMAGLUTIDA","Grupo N","Riesgo en el Embarazo","Generalidades"]:
+            print(k, t.count(k))
+          i=t.find("METFORMINA"); print(t[i-200:i+3000])
           PY
+          get list.html "https://sidof.segob.gob.mx/busqueda?texto=Compendio%20Nacional%20de%20Insumos"; head -c 500 list.html; echo
