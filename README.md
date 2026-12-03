@@ -205,6 +205,17 @@ node tests/run.mjs
 ## Créditos y licencia
 Lógica clínica derivada de *clinical-assistant* v7.0 (CC-BY-4.0). Datos: NCBI PubMed, ClinicalTrials.gov (NLM) y Europe PMC (EMBL-EBI).
 
+### 3.7 (Worker 1.18)
+- Worker: un modelo de Cloudflare retirado o inexistente se recuerda 24 h y se salta sin gastar tiempo. Cada familia tiene varios nombres de modelo y respaldos gratuitos. "Probar conexión" hace una prueba real de cada modelo de Cloudflare y dice cuáles responden.
+- El acta del consejo dice qué modelos fallaron antes de que respondiera cada revisor.
+- Una corrección sin texto nuevo ya no borra recomendaciones: solo se borran datos inventados o contradicciones con un cálculo. Lo demás se marca «verificar en guía/IPP».
+- Si la respuesta se corta y la continuación reinicia una tabla, la parte repetida se elimina.
+- Candado de dosis y metas ampliado: guiones especiales, umbrales con comparador (< 180 mg/dL) y metas nutricionales (proteína g/kg/día).
+- La ficha lee los datos pendientes también de tablas, y los hallazgos sin explicar de la auditoría.
+- Búsquedas por patrón sin IA experimental, biopsia líquida ni hepatología genética, pediátrica o quirúrgica. La búsqueda de la ADA apunta a los capítulos de tratamiento, metas, hospital y adultos mayores.
+- Nueva verificación por código: alegar insuficiencia renal con una TFGe calculada ≥60 es una contradicción.
+- Diferencial: las bandas son probabilidades. Si compiten, casi siempre solo una es ≥60% y las demás son Muy baja.
+
 ### 3.6 (Worker 1.17)
 - **Evidencia sin depender de la IA:** la página detecta por código los patrones clínicos del caso (diabetes que empeora con pérdida de peso, colestasis, obstrucción biliar, diabetes descontrolada, crisis hiperglucémica, pérdida de peso, hígado graso, ERC, pancreatitis, sulfonilurea en adulto mayor, dislipidemia). Para cada uno lanza búsquedas de PubMed ya probadas, incluido el Estándar de Atención de la ADA. Nunca se busca con el texto crudo del caso.
 - Pertinencia más estricta: sin términos definidos, un artículo debe mencionar al menos dos palabras clave de su búsqueda. Los artículos que pasan al análisis se reparten por turnos entre las búsquedas.

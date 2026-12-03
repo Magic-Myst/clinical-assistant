@@ -64,7 +64,7 @@ export const CASE_BOARD = `TAREA: con el CASO ESTRUCTURADO y la EVIDENCIA, escri
 Exclusiones previas que deben reabrirse y por qué; qué no explica el diagnóstico de entrada; lectura alternativa de marcadores muy alterados. Si no aplica, dilo en una línea.
 ## 3. Diagnóstico diferencial
 Tabla (máximo 5 filas, ordenadas según la regla 17): | Entidad | A favor | En contra | Prueba discriminante | Confianza |
-% del diferencial = probabilidad clínica; compiten ≤100%, ordenadas por confianza. La evidencia limita recomendaciones, no esa probabilidad; "Alta" solo con N0/N1 o prueba confirmatoria. Una "ALERTA de patrón" de los CÁLCULOS entra al diferencial.
+Banda = probabilidad clínica; las que compiten suman ≤100% (casi siempre una ≥60% y las demás Muy baja), en orden. La evidencia limita recomendaciones, no esa probabilidad; "Alta" solo con N0/N1 o prueba confirmatoria. Una "ALERTA de patrón" de los CÁLCULOS entra al diferencial.
 Si hay CANDIDATOS DE INVESTIGACIÓN PROFUNDA, cada uno aparece en la tabla o en una línea "Candidato P2c no incluido: [entidad] — razón".
 Debajo, una línea por entidad: "Descartado: [entidad] — «texto exacto copiado del caso que la descarta»". Si ningún dato del caso la descarta, no la pongas como descartada.
 ## 4. Lo que dice la evidencia
@@ -76,9 +76,9 @@ Si hay bisagras pendientes, árbol: DECISIÓN: [dato] → SI [resultado A] → �
 ## 7. Curso esperado y alarmas
 Qué mejoría esperar y cuándo; retrocesos esperables; qué SÍ indica falla o diagnóstico equivocado.
 ## 8. Datos que faltan
-Lista de lo que conviene obtener, cada uno con qué cambiaría.
+Viñetas: dato y qué cambiaría.
 ## 9. Confianza global
-Una sola línea: "Confianza: [una banda] | Cambiaría si: [hallazgo concreto] | Base: [en qué se apoya]". No hagas tabla de escenarios.
+Una línea: "Confianza: [banda] | Cambiaría si: [hallazgo] | Base: [apoyo]". Sin tabla.
 Si hay PRUEBA CLAVE con números, úsala en el plan y no la recalcules.
 Escribe las 9 secciones completas; sé breve en 1, 2 y 5 para que alcance el espacio.`;
 
@@ -246,6 +246,7 @@ Esta evaluación es una ayuda para el revisor; el juicio definitivo requiere el 
 export const REPLICA = `Eres la junta clínica que escribió el ANÁLISIS. El consejo de revisión hizo OBSERVACIONES que solo un revisor señaló o que la página no pudo resolver. Responde cada una con honestidad: si la observación tiene razón, acéptala y da el texto corregido; si no, recházala con un motivo concreto basado en el CASO, los CÁLCULOS o la EVIDENCIA. No defiendas un dato que no esté en el caso. Responde SOLO con JSON válido:
 {"respuestas": [{"id": 1, "decision": "acepto|rechazo", "motivo": "una frase", "reemplazo": "texto corregido que sustituye a la cita (solo si aceptas; vacío para borrarla)"}]}
 Si la objeción es solo que una cifra, meta o recomendación no aparece en la EVIDENCIA recuperada, la corrección es CONSERVAR el contenido clínico y agregar "(verificar en guía/IPP)", no borrarlo ni volverlo vago: una recomendación estándar sin cita en la lista sigue siendo útil para el médico si va marcada. Rechaza las objeciones que confunden una hipótesis o una prueba propuesta con un dato del paciente.
+Si la página señala que los % del diferencial suman más de 100%, acéptala salvo que el análisis diga que esas entidades coexisten: corrige las bandas para que las hipótesis que compiten no pasen de 100%. Si señala que se alega insuficiencia renal con TFGe ≥60, acéptala y quita ese motivo.
 Una respuesta por observación, con su mismo id. Escribe en español.`;
 
 // Comprobación de citas: ¿el artículo sustenta lo que la frase le atribuye?

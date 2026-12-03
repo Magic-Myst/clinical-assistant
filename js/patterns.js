@@ -40,28 +40,32 @@ export function caseSignals(text) {
   return s;
 }
 
+// Exclusiones comunes: tecnología experimental y poblaciones o temas que no corresponden a la práctica del internista.
+const NOT_EXPERIMENTAL = ` NOT ("artificial intelligence"[ti] OR "deep learning"[ti] OR "machine learning"[ti] OR radiomic*[ti] OR exosom*[ti] OR "cell-free"[ti] OR "liquid biopsy"[ti] OR mice[ti] OR murine[ti])`;
+const NOT_OFFTOPIC_LIVER = ` NOT (genetic[ti] OR inherited[ti] OR pediatric[ti] OR paediatric[ti] OR children[ti] OR infant*[ti] OR transplant*[ti] OR "liver surgery"[ti] OR hepatectomy[ti] OR "primary sclerosing"[ti] OR "primary biliary"[ti] OR pregnancy[ti])`;
+
 // Búsquedas: { id, motivo, proposito: guia|diagnostico|tratamiento, consulta (PubMed), terminos (pertinencia), prioridad }
 export function patternSearches(text) {
   const s = caseSignals(text); const out = [];
   const add = (o) => out.push(o);
   if (s.diabetes && s.weightLoss && (s.worsening || s.newOnset) && (!Number.isFinite(s.age) || s.age >= 50)) {
     add({ id: "dm-pancreas", motivo: "diabetes que empeora o de inicio reciente con pérdida de peso", prioridad: 1, proposito: "diagnostico",
-      consulta: `(pancreatic neoplasms[mh] OR "pancreatic cancer"[tiab] OR "pancreatic adenocarcinoma"[tiab]) AND ("new-onset diabetes"[tiab] OR "new onset diabetes"[tiab] OR "worsening glycemic control"[tiab] OR "pancreatogenic"[tiab] OR "ENDPAC"[tiab])`,
+      consulta: `(pancreatic neoplasms[mh] OR "pancreatic cancer"[tiab] OR "pancreatic adenocarcinoma"[tiab]) AND ("new-onset diabetes"[tiab] OR "new onset diabetes"[tiab] OR "worsening glycemic control"[tiab] OR "pancreatogenic"[tiab] OR "ENDPAC"[tiab])${NOT_EXPERIMENTAL}`,
       terminos: ["pancreatic cancer", "pancreatic adenocarcinoma", "pancreatic neoplasm"] });
   }
   if (s.cholestasis && (s.weightLoss || s.jaundice || s.epigastric)) {
     add({ id: "colestasis-masa", motivo: "colestasis con pérdida de peso o dolor: descartar obstrucción maligna", prioridad: 1, proposito: "diagnostico",
-      consulta: `("pancreatic cancer"[tiab] OR "malignant biliary obstruction"[tiab] OR cholangiocarcinoma[tiab]) AND ("computed tomography"[tiab] OR "pancreatic protocol"[tiab] OR MRCP[tiab] OR "endoscopic ultrasound"[tiab]) AND (sensitivity[tiab] OR accuracy[tiab])`,
+      consulta: `("pancreatic cancer"[tiab] OR "malignant biliary obstruction"[tiab] OR cholangiocarcinoma[tiab]) AND ("computed tomography"[tiab] OR "pancreatic protocol"[tiab] OR MRCP[tiab] OR "endoscopic ultrasound"[tiab]) AND (sensitivity[tiab] OR accuracy[tiab])${NOT_EXPERIMENTAL}`,
       terminos: ["pancreatic", "biliary", "cholangiocarcinoma"], prueba: { prueba: "TC abdominal con protocolo de páncreas", entidad: "obstrucción biliar maligna o cáncer de páncreas" } });
   }
   if (s.cholestasis) {
     add({ id: "colestasis", motivo: "patrón colestásico", prioridad: 2, proposito: "guia",
-      consulta: `(cholestasis[mh] OR "cholestatic liver"[tiab] OR "obstructive jaundice"[tiab] OR "abnormal liver tests"[tiab] OR "liver blood tests"[tiab]) AND (evaluation[tiab] OR management[tiab] OR approach[tiab])`,
+      consulta: `("abnormal liver"[tiab] OR "liver chemistries"[tiab] OR "liver blood tests"[tiab] OR "elevated alkaline phosphatase"[tiab] OR "cholestatic liver"[tiab] OR "obstructive jaundice"[tiab]) AND (evaluation[ti] OR management[ti] OR approach[ti] OR guideline*[ti])${NOT_OFFTOPIC_LIVER}`,
       terminos: ["cholestasis", "cholestatic", "jaundice", "liver tests", "liver blood tests"] });
   }
   if (s.diabetes && (s.hyper || s.worsening)) {
     add({ id: "ada", motivo: "diabetes descontrolada: estándar de atención vigente", prioridad: 2, proposito: "guia",
-      consulta: `"standards of care in diabetes"[ti]`, terminos: ["diabetes"] });
+      consulta: `"standards of care in diabetes"[ti] AND (pharmacologic[ti] OR glycemic[ti] OR hospital[ti] OR "older adults"[ti] OR hypoglycemia[ti])`, terminos: ["diabetes"] });
     add({ id: "insulina", motivo: "hiperglucemia que requiere insulina", prioridad: 3, proposito: "tratamiento",
       consulta: `"type 2 diabetes"[tiab] AND ("insulin initiation"[tiab] OR "basal insulin"[tiab] OR "basal-bolus"[tiab] OR "inpatient hyperglycemia"[tiab])`,
       terminos: ["insulin"] });

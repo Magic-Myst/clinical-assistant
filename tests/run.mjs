@@ -12,7 +12,9 @@ import { parseJSONLoose } from "../js/ai.js";
 import { translateQuery, looksSpanish } from "../js/dict.js";
 import { citationGate, renderMarkdown } from "../js/markdown.js";
 import { buildQueries, classify, createSources, isRelevant, labelInteractions, instrumentFor, parsePubmedXML } from "../js/sources.js";
-import worker, { parseWait, _resetFreeCache, _resetGhCache } from "../worker/worker.js";
+import worker, { parseWait, _resetFreeCache, _resetGhCache, _resetDead } from "../worker/worker.js";
+import { joinContinuation } from "../js/ai.js";
+import { renalCheck } from "../js/verify.js";
 import * as P from "../js/prompts.js";
 import { verifiedCalcs, extractLabs, bayes, extractTrends, gradeAssess, redFlagPatterns } from "../js/labs.js";
 import { codeChecks, applyFixes, findLoose, numberGate, quoteGate, statGate } from "../js/verify.js";
@@ -419,9 +421,9 @@ await t("Worker: DeepSeek en Workers AI revisa con el texto completo (ya no hay 
   globalThis.fetch = async () => new Response("{}", { status: 500 });
   const used = []; const AI = { run: async (m, i) => { used.push([m, i.max_tokens]); return { response: "{}" }; } };
   const h = await (await worker.fetch(req("/api/health"), { ...env, AI })).json();
-  assert.match(h.tasks.council_c[0], /deepseek-v4/); assert.deepEqual(h.compact_tasks, []);
+  assert.match(h.tasks.council_c[0], /deepseek/); assert.deepEqual(h.compact_tasks, []);
   const j = await (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", max_tokens: 1500, messages: [{ role: "user", content: "x".repeat(40000) }] }) }), { ...env, AI })).json();
-  assert.equal(j.content, "{}"); assert.match(used[0][0], /deepseek-v4-flash/);
+  assert.equal(j.content, "{}"); assert.match(used[0][0], /deepseek/);
 });
 await t("Worker: sin token de GitHub, el revisor 3 cae a la IA de Cloudflare", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 500 });
@@ -603,6 +605,38 @@ await t("Candado de dosis: marca dosis y metas nuevas, respeta las del caso", ()
   assert.match(r.text, /500 mg c\/12 h \(verificar en guía\/IPP\)/); assert.match(r.text, /110–140 mg\/dL \(verificar/);
   assert.ok(!/50 mg\/día \(verificar/.test(r.text) && !/1\.9 mg\/dL \(verificar/.test(r.text) && !/0\.1 U\/kg\/día \(verificar/.test(r.text) && !/7–8 % \(verificar/.test(r.text), r.text);
   assert.equal(r.locked.length, 2);
+});
+
+console.log("Versión 3.7");
+await t("Worker: un modelo retirado de Cloudflare se salta solo y no se vuelve a intentar", async () => {
+  _resetDead(); globalThis.fetch = async () => new Response("{}", { status: 429 });
+  const tried = []; const AI = { run: async m => { tried.push(m); if (/deepseek-v4-pro/.test(m)) throw new Error("5028: " + m + " was deprecated on 2026-11-20"); return { response: "{}" }; } };
+  const call = async () => (await worker.fetch(req("/api/chat", { method: "POST", body: JSON.stringify({ task: "council_c", messages: [{ role: "user", content: "x" }] }) }), { ...env, AI })).json();
+  const a = await call(); assert.equal(a.content, "{}"); assert.match(a.fallbacks[0], /deprecated/);
+  tried.length = 0; const b = await call(); assert.ok(!tried.some(m => /deepseek-v4-pro/.test(m)), tried.join()); assert.equal(b.content, "{}");
+  _resetDead();
+});
+await t("Worker: la prueba de modelos dice cuáles responden", async () => {
+  _resetDead(); const AI = { run: async m => { if (/kimi-k2\.6/.test(m)) throw new Error("5035: Model is not available"); return { response: "OK" }; } };
+  const h = await (await worker.fetch(req("/api/health?probe=1"), { ...env, AI })).json();
+  assert.equal(h.version, "1.18"); assert.match(h.probe["@cf/moonshotai/kimi-k2.6"], /^error/); assert.equal(h.probe["@cf/openai/gpt-oss-120b"], "responde");
+  _resetDead();
+});
+await t("Continuación: si el modelo reinicia la tabla, no se duplica", () => {
+  const a = "## 5. Junta\nVoz | Riesgo\n|---|---|\nArquitecto | x\nPragmático | Demora en obtener TC puede retrasar";
+  const out = joinContinuation(a, "Voz | Riesgo\n|---|---|\nArquitecto | x\nPragmático | Demora completa.\n## 6. Plan\nTC");
+  assert.equal((out.match(/Voz \| Riesgo/g) || []).length, 1); assert.ok(!/puede retrasar/.test(out)); assert.ok(out.includes("## 6. Plan"));
+  assert.equal(joinContinuation("## 1. A\nFin.", "## 2. B\nmás"), "## 1. A\nFin.\n## 2. B\nmás");
+});
+await t("Candado: metas con guion especial, comparadores y proteína; no toca el ítem de datos", () => {
+  const a = "## 6. Plan\nMetas\n- Glucosa capilar < 180 mg/dL y 80‑130 mg/dL en ayuno.\n- Dieta con proteína ≥ 1.2 g/kg/día.\nMonitoreo y umbrales de acción\n- Glucosa < 70 mg/dL → ajustar insulina.\n## 8. Datos\n- IgG4 > 135 mg/dL";
+  const r = doseLock(a, "glucosa 342 mg/dL");
+  assert.equal(r.locked.length, 4, r.text); assert.ok(!/135 mg\/dL \(verificar/.test(r.text));
+});
+await t("Función renal: alegar insuficiencia renal con TFGe 72 es contradicción; con TFGe 45 no", () => {
+  assert.equal(renalCheck("- glimepirida (hipoglucemia en insuficiencia renal marginal).", "TFGe CKD-EPI 2021 = 72 mL/min").length, 1);
+  assert.equal(renalCheck("- glimepirida (hipoglucemia en insuficiencia renal).", "TFGe CKD-EPI 2021 = 45").length, 0);
+  assert.equal(renalCheck("Función renal conservada, sin insuficiencia renal.", "TFGe CKD-EPI 2021 = 72").length, 0);
 });
 
 console.log("Sintaxis");

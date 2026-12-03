@@ -115,22 +115,38 @@ export function createClient(getSettings, memory = createMemory()) {
       onContinue(i + 1);
       try {
         const more = await chat({ ...opts, partial: content.slice(-6000) }, onWait);
-        content = content.replace(/\s*\**\s*$/, "") + (/\n$/.test(content) ? "" : "\n") + more.content.trimStart();
+        content = joinContinuation(content, more.content);
       } catch { break; }
     }
     return { ...first, content, truncated: !!endMarker && !content.includes(endMarker) };
   }
 
-  async function health() {
+  async function health(probe = false) {
     if (!base()) return { ok: false, reason: "sin-worker" };
     try {
-      const r = await timed(`${base()}/api/health`, { headers: headers() }, 10000);
+      const r = await timed(`${base()}/api/health${probe ? "?probe=1" : ""}`, { headers: headers() }, probe ? 60000 : 10000);
       if (r.status === 401) return { ok: false, reason: "codigo" };
       return { ok: r.ok, ...(await r.json()) };
     } catch { return { ok: false, reason: "sin-conexion" }; }
   }
 
   return { stats, memory, getText, chat, complete, health, hasAI: () => !!base() };
+}
+
+// Une una respuesta cortada con su continuación. Si la continuación reinicia algo que ya estaba (un encabezado
+// de tabla o de sección), se corta el original en ese punto para no duplicarlo; la última línea a medias se descarta.
+export function joinContinuation(content, more) {
+  const norm = l => l.replace(/[*_`\s]+/g, " ").trim().toLowerCase();
+  const a = content.replace(/\s+$/, "").split("\n"), b = more.replace(/^\s+/, "").split("\n");
+  const firstB = b.findIndex(l => norm(l).length >= 6 && !/^[|\-\s:]+$/.test(l)); // un separador de tabla no identifica nada
+  if (firstB !== -1) {
+    const key = norm(b[firstB]);
+    for (let k = a.length - 1; k >= Math.max(0, a.length - 60); k--) {
+      if (norm(a[k]) === key) return [...a.slice(0, k), ...b.slice(firstB)].join("\n");
+    }
+  }
+  if (a.length && !/[.:|)\]]\s*$/.test(a[a.length - 1]) && /^\s*[|#-]/.test(b[firstB] || "")) a.pop(); // fila o frase cortada a la mitad
+  return a.join("\n") + "\n" + b.join("\n");
 }
 
 // Extrae un objeto JSON aunque el modelo lo envuelva en texto o en ```json.

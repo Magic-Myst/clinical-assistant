@@ -27,6 +27,7 @@ export function codeChecks(analysis, { caseText = "", articles = [] } = {}) {
   const issues = [...numberGate(analysis, articles)];
   const caseN = norm(caseText);
   const tiers = new Map(articles.map(a => [a.pmid, a.ntier || ""]));
+  issues.push(...renalCheck(analysis, caseText));
 
   for (const line of analysis.split("\n")) {
     // "Descartado: X — «texto del caso»": el texto debe existir en el caso.
@@ -214,22 +215,29 @@ export function isPatientClaim(p, analysis = "") {
 // En junta, plan y curso esperado, toda dosis o meta con número que no tenga cita (PMID / ficha) ni marca de
 // verificación recibe "(verificar en guía/IPP)". Se respetan los datos que ya venían en el caso.
 const DOSE = /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|g|UI|U|unidades)(?:\s*\/\s*(?:kg|d[ií]a|h))?(?:\s*(?:c\/\s*\d+\s*h|cada\s+\d+\s*h(?:oras)?|al\s+d[ií]a|\/d[ií]a|diarios?))?\b/gi;
-const TARGET = /\b\d+(?:[.,]\d+)?\s*[–-]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%)(?:\s*\([^)]{0,30}\))?/gi;
+const TARGET = /\b\d+(?:[.,]\d+)?\s*[‐‑‒–—-]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%)(?:\s*\([^)]{0,30}\))?/gi;
+// Umbral con comparador ("< 180 mg/dL", "≥ 1.2 g/kg/día"): solo en líneas de metas, objetivos o umbrales de acción.
+const COMP = /[<>≤≥]\s*\d+(?:[.,]\d+)?\s*(?:mg\/dL|mmol\/L|mmHg|%|g\/kg(?:\/d[ií]a)?|kcal\/kg(?:\/d[ií]a)?)/gi;
+const TARGET_LINE = /\b(metas?|objetivos?|mantener|umbral(?:es)?|rango|alarma|si\s+\w+\s*[<>≤≥])|→|->|prote[ií]na|kcal/i;
 export function doseLock(analysis, caseText = "") {
   const out = []; const locked = [];
   const caseF = String(caseText).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ");
-  let sec = 0;
+  let sec = 0, targets = false;
   for (const line of String(analysis).split("\n")) {
-    const h = line.match(/^#{1,3}\s*(\d+)\b/); if (h) sec = +h[1];
+    const h = line.match(/^#{1,3}\s*(\d+)\b/); if (h) { sec = +h[1]; targets = false; }
+    // Subtítulo "Metas" o "Monitoreo y umbrales": sus renglones son metas aunque no lo repitan.
+    if (/^\s*(?:\*\*)?\s*(metas?|objetivos?|monitoreo(?: y umbrales)?(?: de acci[oó]n)?|umbrales)\b[^.\n]{0,40}$/i.test(line)) targets = true;
+    else if (/^\s*(?:\*\*)?[A-ZÁÉÍÓÚ][^\d|→]{2,40}(?:\*\*)?:?\s*$/.test(line) && !/metas?|umbral|monitoreo/i.test(line)) targets = false;
     if (![5, 6, 7].includes(sec) || /verificar en gu[ií]a|PMID|ficha (?:FDA|oficial)/i.test(line)) { out.push(line); continue; }
     let l = line;
     const marks = [];
-    for (const re of [TARGET, DOSE]) for (const m of line.matchAll(re)) {
+    const res = [TARGET, DOSE, ...(targets || TARGET_LINE.test(line) ? [COMP] : [])];
+    for (const re of res) for (const m of line.matchAll(re)) {
       const ctx = line.slice(Math.max(0, m.index - 40), m.index).toLowerCase();
       if (re === DOSE && !/(iniciar|inicio|dosis|reducir|reduce|aumentar|subir|bajar|ajustar|administrar|dar|a\s*$|con\s*$|insulina|metformina|\w+(ina|ida|ol|an|il|ona|ato)\s*$)/i.test(ctx)) continue;
       // Dato del propio caso: la misma cifra con su unidad ya está en el caso (850 mg no cubre 50 mg),
       // y en una dosis, además, sin verbo de cambio (reducir a 500 mg es una indicación nueva).
-      const num = m[0].match(/^\d+(?:[.,]\d+)?/)[0], unit = (m[0].slice(num.length).trim().match(/^[a-zµ%]+/i) || [""])[0].toLowerCase();
+      const num = m[0].match(/\d+(?:[.,]\d+)?/)[0], unit = (m[0].slice(m[0].indexOf(num) + num.length).trim().match(/^[a-zµ%]+/i) || [""])[0].toLowerCase();
       const inCase = new RegExp(`(?:^|[^0-9.,])${num.replace(".", "\\.")}\\s*${unit}`).test(caseF);
       const change = /(reducir|reduce|aumentar|subir|bajar|ajustar|iniciar|cambiar)\b[^.;]*$/i.test(ctx);
       if (inCase && !change) continue;
@@ -241,4 +249,19 @@ export function doseLock(analysis, caseText = "") {
     out.push(l);
   }
   return { text: out.join("\n"), locked };
+}
+
+// Función renal: el análisis no puede alegar insuficiencia renal si la TFGe calculada por la página es ≥60
+// (sin albuminuria ni lesión aguda mencionadas en el caso).
+export function renalCheck(analysis, caseText = "") {
+  const g = String(caseText).match(/TFGe[^=\n]*=\s*(\d+(?:[.,]\d+)?)/i);
+  if (!g || +g[1].replace(",", ".") < 60 || /albuminuria|proteinuria|lesi[oó]n renal aguda|\bLRA\b|\bIRA\b/i.test(caseText)) return [];
+  const out = [];
+  const RE = /[^.;\n|]*\b(insuficiencia renal|falla renal|daño renal|renal (?:marginal|limítrofe|disminuida|comprometida)|funci[oó]n renal (?:disminuida|reducida|comprometida|limítrofe|marginal))\b[^.;\n|]*/gi;
+  for (const line of analysis.split("\n")) {
+    if (/\b(sin|no hay|descarta|conservada|normal)\b[^.;]{0,30}(insuficiencia|falla|daño|funci[oó]n) renal/i.test(line)) continue;
+    for (const m of line.matchAll(RE)) out.push({ tipo: "contradice_calculo", cita: clip(m[0].replace(/^[-*\s]+/, "").trim(), 160),
+      explicacion: `La TFGe calculada por la página es ${g[1]} mL/min/1.73 m² (≥60) y el caso no menciona albuminuria ni lesión aguda: no hay insuficiencia renal que justifique esta frase.` });
+  }
+  return out.slice(0, 3);
 }
