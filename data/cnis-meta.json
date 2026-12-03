@@ -1,0 +1,264 @@
+{
+ "base": {
+  "fecha": "2025-04-26",
+  "codigo": "5755957",
+  "pdf": "https://dof.gob.mx/2025/SALUD/SALUD_260425.pdf",
+  "titulo": "Acuerdo por el que se emite el Compendio Nacional de Insumos para la Salud versión 2025"
+ },
+ "base_url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5755957&fecha=26/04/2025",
+ "actualizaciones": [
+  {
+   "codigo": "5761223",
+   "fecha": "2025-06-26",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5761223&fecha=26/06/2025",
+   "altas": [
+    "TRAMADOL /DEXKETOPROFENO",
+    "RANOLAZINA",
+    "VACUNA CONTRA EL VIRUS RESPIRATORIO SINCITIAL (BIVALENTE, RECOMBINANTE)"
+   ],
+   "cambios": [
+    "OLAPARIB",
+    "INSULINA DEGLUDEC"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5762456",
+   "fecha": "2025-07-09",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5762456&fecha=09/07/2025",
+   "altas": [
+    "ENCORAFENIB",
+    "ERITROMICINA"
+   ],
+   "cambios": [
+    "EPTACOG ALFA (FACTOR DE COAGULACIÓN VII ALFA RECOMBINANTE)",
+    "PEMBROLIZUMAB",
+    "ENZALUTAMIDA"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5766740",
+   "fecha": "2025-08-27",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5766740&fecha=27/08/2025",
+   "altas": [
+    "VACUNA CONTRA EL VIRUS SINCICIAL RESPIRATORIO RECOMBINANTE"
+   ],
+   "cambios": [
+    "MEPOLIZUMAB",
+    "RISANKIZUMAB",
+    "DAPAGLIFLOZINA",
+    "BUDESONIDA/ GLICOPIRRONIO/ FUMARATO DE FORMOTEROL"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5768636",
+   "fecha": "2025-09-26",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5768636&fecha=26/09/2025",
+   "altas": [
+    "TUROCTOCOG ALFA PEGOL",
+    "LUSPATERCEPT",
+    "TREMELIMUMAB",
+    "FEZOLINETANT",
+    "CEMIPLIMAB"
+   ],
+   "cambios": [
+    "UPADACITINIB",
+    "DAPAGLIFLOZINA",
+    "VACUNA CONTRA EL VIRUS RESPIRATORIO SINCITIAL (BIVALENTE, RECOMBINANTE)",
+    "DARATUMUMAB",
+    "POLATUZUMAB VEDOTINA"
+   ],
+   "bajas": 57
+  },
+  {
+   "codigo": "5770099",
+   "fecha": "2025-10-16",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5770099&fecha=16/10/2025",
+   "altas": [],
+   "cambios": [],
+   "bajas": 0
+  },
+  {
+   "codigo": "5775033",
+   "fecha": "2025-12-03",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5775033&fecha=03/12/2025",
+   "altas": [],
+   "cambios": [
+    "DURVALUMAB",
+    "BLINATUMOMAB",
+    "DAPAGLIFLOZINA"
+   ],
+   "bajas": 102
+  },
+  {
+   "codigo": "5777510",
+   "fecha": "2025-12-30",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5777510&fecha=30/12/2025",
+   "altas": [],
+   "cambios": [],
+   "bajas": 364
+  },
+  {
+   "codigo": "5778990",
+   "fecha": "2026-01-28",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado en el Diario Oficial de la Federación el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5778990&fecha=28/01/2026",
+   "altas": [
+    "ELRANATAMAB",
+    "AMLODIPINO / VALSARTAN"
+   ],
+   "cambios": [
+    "AMLODIPINO / VALSARTÁN / HIDROCLOROTIAZIDA",
+    "FABOTERÁPICO POLIVALENTE ANTIALACRÁN O FRAGMENTOS F(AB ' )2 DE INMUNOGLOBULINA POLIVALENTE ANTIALACRÁN",
+    "FABOTERAPICO POLIVALENTE ANTIVIPERINO"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5781836",
+   "fecha": "2026-03-10",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado en el Diario Oficial de la Federación el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5781836&fecha=10/03/2026",
+   "altas": [],
+   "cambios": [],
+   "bajas": 0
+  },
+  {
+   "codigo": "5784753",
+   "fecha": "2026-04-14",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado en el Diario Oficial de la Federación el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5784753&fecha=14/04/2026",
+   "altas": [],
+   "cambios": [
+    "INMUNOGLOBULINA HUMANA NORMAL SUBCUTÁNEA",
+    "DAPAGLIFLOZINA/ METFORMINA",
+    "RAVULIZUMAB",
+    "OLAPARIB",
+    "LEUPRORELINA"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5787137",
+   "fecha": "2026-05-12",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5787137&fecha=12/05/2026",
+   "altas": [
+    "NIRSEVIMAB",
+    "GIVOSIRÁN",
+    "DAPAGLIFLOZINA/SITAGLIPTINA",
+    "LECANEMAB",
+    "ALBUTREPENONACOG ALFA",
+    "MARIBAVIR",
+    "TIRZEPATIDA",
+    "CICLOSILICATO DE SODIO Y ZIRCONIO"
+   ],
+   "cambios": [
+    "OCRELIZUMAB",
+    "DAROLUTAMIDA",
+    "CEMIPLIMAB",
+    "VACUNA CONTRA LA HEPATITIS A",
+    "SOMATROPINA",
+    "TACROLIMUS"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5790296",
+   "fecha": "2026-06-11",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5790296&fecha=11/06/2026",
+   "altas": [
+    "EPLONTERSEN",
+    "EPCORITAMAB",
+    "NIVOLUMAB / RELATLIMAB",
+    "VACUNA ANTIINFLUENZA TRIVALENTE TIPO A Y B"
+   ],
+   "cambios": [
+    "IBRUTINIB",
+    "RUXOLITINIB",
+    "DUPILUMAB",
+    "SEMAGLUTIDA",
+    "LORLATINIB",
+    "IXAZOMIB",
+    "APIXABÁN"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5792641",
+   "fecha": "2026-07-03",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5792641&fecha=03/07/2026",
+   "altas": [
+    "VOSORITIDA",
+    "FRUQUINTINIB",
+    "LETERMOVIR"
+   ],
+   "cambios": [
+    "SEMAGLUTIDA",
+    "TENECTEPLASA",
+    "VACUNA ANTIVARICELA ATENUADA",
+    "TIRZEPATIDA",
+    "CEMIPLIMAB",
+    "OFATUMUMAB",
+    "FABOTERÁPICO POLIVALENTE ANTIALACRÁN O FRAGMENTOS F(AB ' )2 DE INMUNOGLOBULINA POLIVALENTE ANTIALACRÁN O ANTIVENENO CONTRA ALACRÁN",
+    "FABOTERÁPICO POLIVALENTE ANTIARÁCNIDO O FABOTERÁPICO MONOVALENTE ANTIARÁCNIDO O ANTIVENENO CONTRA ARAÑA VIUDA NEGRA",
+    "TRAMADOL",
+    "TRAMADOL",
+    "VACUNA CONTRA LA HEPATITIS A"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5796643",
+   "fecha": "2026-08-19",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5796643&fecha=19/08/2026",
+   "altas": [
+    "VACUNA TETRAVALENTE RECOMBINANTE DE VIRUS VIVOS ATENUADOS CONTRA EL DENGUE"
+   ],
+   "cambios": [
+    "MEPOLIZUMAB",
+    "BROMURO DE TIOTROPIO",
+    "UPADACITINIB",
+    "APALUTAMIDA",
+    "DURVALUMAB",
+    "BRIVARACETAM",
+    "FARICIMAB",
+    "LENVATINIB",
+    "FABOTERÁPICO POLIVALENTE ANTIALACRÁN O FRAGMENTOS F(AB ' )2 DE INMUNOGLOBULINA POLIVALENTE ANTIALACRÁN O ANTIVENENO CONTRA ALACRÁN",
+    "FABOTERÁPICO POLIVALENTE ANTIARÁCNIDO O FABOTERÁPICO MONOVALENTE ANTIARÁCNIDO O ANTIVENENO CONTRA ARAÑA VIUDA NEGRA",
+    "FABOTERAPICO POLIVALENTE ANTICORALILLO"
+   ],
+   "bajas": 0
+  },
+  {
+   "codigo": "5799600",
+   "fecha": "2026-09-25",
+   "titulo": "Acuerdo por el que se actualiza el Compendio Nacional de Insumos para la Salud versión 2025, publicado el 26 de abril de 2025.",
+   "url": "https://www.dof.gob.mx/nota_detalle.php?codigo=5799600&fecha=25/09/2026",
+   "altas": [],
+   "cambios": [
+    "ENFORTUMAB VEDOTINA",
+    "NIVOLUMAB",
+    "RIBOCICLIB",
+    "DOSTARLIMAB",
+    "VACUNA CONTRA ROTAVIRUS"
+   ],
+   "bajas": 0
+  }
+ ],
+ "revisado_hasta": "2026-12-03",
+ "generado": "2026-12-03T20:04Z",
+ "total": 1186
+}
